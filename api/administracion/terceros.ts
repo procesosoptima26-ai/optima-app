@@ -1,6 +1,8 @@
 import dotenv from "dotenv";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { exigirAutorizacion } from "../../lib/autorizacion.js";
+import { enlaceProveedorAirtable, leerFichasProveedores } from "../../lib/compras-airtable.js";
+import { armarListaPorCompletar } from "../../lib/proveedores-por-completar.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -256,6 +258,14 @@ export default async function handler(
       capacidadComercial: "administracion.terceros.consultar",
     });
     if (!autorizado) return;
+
+    // Vista aparte (misma ruta para no sumar funciones): proveedores del circuito de compras
+    // que todavía tienen datos esenciales sin cargar. Solo lectura, solo de la empresa de la sesión.
+    if (req.query.vista === "proveedores-por-completar") {
+      const fichas = await leerFichasProveedores();
+      const proveedores = armarListaPorCompletar(fichas, autorizado.empresaId, enlaceProveedorAirtable);
+      return res.status(200).json({ ok: true, proveedores });
+    }
 
     const empresaAdminId = await resolverEmpresaAdministrativa(
       autorizado.empresaId

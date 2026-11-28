@@ -3,6 +3,7 @@ import type { SeccionAdministracion, UsuarioSesion } from "./administracion.type
 import ResumenAdministracion from "./resumen/ResumenAdministracion";
 import { permiteAccionUI } from "../../config/permisos-vista";
 import TercerosLista from "./Terceros/TercerosLista";
+import ProveedoresPorCompletar from "./Terceros/ProveedoresPorCompletar";
 import "./Administracion.css";
 
 type Props = { usuario: UsuarioSesion };
@@ -10,6 +11,7 @@ type Props = { usuario: UsuarioSesion };
 const SECCIONES: Array<{ id: SeccionAdministracion; etiqueta: string; abreviatura: string }> = [
   { id: "resumen", etiqueta: "Resumen", abreviatura: "R" },
   { id: "terceros", etiqueta: "Terceros", abreviatura: "T" },
+  { id: "proveedoresPorCompletar", etiqueta: "Proveedores por completar", abreviatura: "PC" },
   { id: "documentos", etiqueta: "Documentos", abreviatura: "D" },
   { id: "cuentasCorrientes", etiqueta: "Cuentas corrientes", abreviatura: "CC" },
   { id: "pagos", etiqueta: "Cobros y pagos", abreviatura: "$" },
@@ -35,6 +37,7 @@ export default function Administracion({ usuario }: Props) {
   const puede = (permiso: string) => permiteAccionUI(usuario, "ADMINISTRACION", permiso);
   const permisoSeccion: Partial<Record<SeccionAdministracion, string>> = {
     terceros: "administracion.ver", // Consultar terceros; gestionar se habilitará en su bloque.
+    proveedoresPorCompletar: "administracion.ver",
     documentos: "administracion.gestionarDocumentos",
     pagos: "administracion.gestionarPagos",
     cheques: "administracion.gestionarCheques",
@@ -51,9 +54,10 @@ export default function Administracion({ usuario }: Props) {
 
   function renderSeccion() {
     if (seccionSegura === "resumen") {
-      return <ResumenAdministracion usuario={usuario} onIrATerceros={() => setSeccion("terceros")} />;
+      return <ResumenAdministracion usuario={usuario} onIrATerceros={() => setSeccion("terceros")} onIrAProveedoresPorCompletar={() => setSeccion("proveedoresPorCompletar")} />;
     }
     if (seccionSegura === "terceros") return <TercerosLista puedeGestionar={puede("administracion.gestionarTerceros")} />;
+    if (seccionSegura === "proveedoresPorCompletar") return <ProveedoresPorCompletar />;
 
     const contenido = {
       documentos: { titulo: "Documentos", descripcion: "Facturas, remitos, notas de crédito, gastos, sueldos y recibos." },

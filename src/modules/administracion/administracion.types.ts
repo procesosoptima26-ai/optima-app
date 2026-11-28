@@ -13,6 +13,7 @@ export type UsuarioSesion = {
 export type SeccionAdministracion =
   | "resumen"
   | "terceros"
+  | "proveedoresPorCompletar"
   | "documentos"
   | "cuentasCorrientes"
   | "pagos"
@@ -56,3 +57,17 @@ export type MensajeAdministracion = {
   tipo: "info" | "exito" | "error";
   texto: string;
 } | null;
+
+export type ProveedorPorCompletar = {
+  id: string;
+  nombre: string;
+  faltantes: string[];
+  soloNombre: boolean;
+  enlace?: string;
+};
+
+export type RespuestaProveedoresPorCompletar = {
+  ok?: boolean;
+  proveedores?: ProveedorPorCompletar[];
+  error?: string;
+};

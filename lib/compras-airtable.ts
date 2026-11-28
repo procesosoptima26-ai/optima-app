@@ -283,6 +283,19 @@ export async function leerProveedoresDeEmpresa(empresaId: string): Promise<Map<s
 }
 
 /**
+ * Fichas de proveedores con sus datos esenciales (para la lista "Proveedores por completar").
+ * Trae todas las filas de la tabla; quien la usa debe filtrar por empresa (armarListaPorCompletar lo hace).
+ */
+export async function leerFichasProveedores(): Promise<{ id: string; fields: Record<string, unknown> }[]> {
+  const { token, baseId } = configTablaOperativa("AIRTABLE_MOVIMIENTOS_BASE_ID");
+  const url = urlTabla(baseId, TABLA_PROVEEDORES_ID,
+    ["NOMBRE FANTASÍA", "RAZÓN SOCIAL", "CUIT", "CONDICIÓN I.V.A.", "TELÉFONO", "EMPRESA"]);
+  const salida: { id: string; fields: Record<string, unknown> }[] = [];
+  await leerPaginas(url, token, "fichas de proveedores", (r) => { salida.push({ id: r.id, fields: r.fields }); });
+  return salida;
+}
+
+/**
  * Enlace directo para abrir un proveedor en Airtable (para el mail de "proveedor nuevo").
  * Solo lo abre quien tenga acceso a la base. Si no se puede armar, devuelve undefined.
  */

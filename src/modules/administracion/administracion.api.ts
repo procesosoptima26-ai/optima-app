@@ -1,4 +1,6 @@
 import type {
+  ProveedorPorCompletar,
+  RespuestaProveedoresPorCompletar,
   RespuestaTerceros,
   RolTercero,
   Tercero,
@@ -27,4 +29,15 @@ export async function obtenerTerceros(
   }
 
   return data.terceros;
+}
+
+export async function obtenerProveedoresPorCompletar(): Promise<ProveedorPorCompletar[]> {
+  const response = await fetch("/api/administracion/terceros?vista=proveedores-por-completar");
+  const data = await leerRespuesta<RespuestaProveedoresPorCompletar>(response);
+
+  if (!data.ok || !data.proveedores) {
+    throw new Error(data.error || "No se pudieron cargar los proveedores por completar.");
+  }
+
+  return data.proveedores;
 }

@@ -1,8 +1,11 @@
+import { useEffect, useState } from "react";
+import { obtenerProveedoresPorCompletar } from "../administracion.api";
 import type { UsuarioSesion } from "../administracion.types";
 
 type Props = {
   usuario: UsuarioSesion;
   onIrATerceros: () => void;
+  onIrAProveedoresPorCompletar: () => void;
 };
 
 const INDICADORES = [
@@ -12,7 +15,18 @@ const INDICADORES = [
   { etiqueta: "Movimientos bancarios", valor: "Próximamente", detalle: "Actividad bancaria pendiente de conciliación." },
 ];
 
-export default function ResumenAdministracion({ usuario, onIrATerceros }: Props) {
+export default function ResumenAdministracion({ usuario, onIrATerceros, onIrAProveedoresPorCompletar }: Props) {
+  // Cantidad de proveedores con datos esenciales sin cargar (null = todavía no se sabe o no se pudo consultar).
+  const [porCompletar, setPorCompletar] = useState<number | null>(null);
+
+  useEffect(() => {
+    let activo = true;
+    obtenerProveedoresPorCompletar()
+      .then((lista) => { if (activo) setPorCompletar(lista.length); })
+      .catch(() => { if (activo) setPorCompletar(null); });
+    return () => { activo = false; };
+  }, []);
+
   return (
     <div className="adm-stack">
       <section className="adm-welcome-card">
@@ -26,6 +40,21 @@ export default function ResumenAdministracion({ usuario, onIrATerceros }: Props)
           Ver terceros
         </button>
       </section>
+
+      {porCompletar !== null && porCompletar > 0 && (
+        <section className="adm-card">
+          <div className="adm-section-heading">
+            <div>
+              <p className="adm-card-kicker">PARA COMPLETAR</p>
+              <h3>{porCompletar} {porCompletar === 1 ? "proveedor tiene" : "proveedores tienen"} datos sin cargar</h3>
+              <p>Razón social, CUIT, condición de IVA o teléfono. Se ven con un acceso directo para completarlos.</p>
+            </div>
+            <button className="adm-primary-button" type="button" onClick={onIrAProveedoresPorCompletar}>
+              Ver proveedores
+            </button>
+          </div>
+        </section>
+      )}
 
       <section className="adm-summary-grid">
         {INDICADORES.map((indicador) => (

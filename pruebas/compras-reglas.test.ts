@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  FACTOR_MAXIMO, FACTOR_MINIMO, INDICE_ESTACIONAL, COBERTURA_POR_GRUPO, clasificarGrupo, factorDeTemporada, indicePromedio,
+  FACTOR_MAXIMO, FACTOR_MAXIMO_POR_GRUPO, FACTOR_MINIMO, factorMaximoDe, INDICE_ESTACIONAL, COBERTURA_POR_GRUPO, clasificarGrupo, factorDeTemporada, indicePromedio,
   type GrupoCompra,
 } from "../lib/compras-reglas.js";
 
@@ -48,8 +48,8 @@ test("todas las tablas tienen 12 meses y una cobertura por grupo", () => {
 });
 
 test("indicePromedio promedia día por día y cruza de mes", () => {
-  // Helados: noviembre 1,3 y diciembre 1,5. Del 30-11 al 01-12 es la mitad y la mitad.
-  assert.equal(Math.round(indicePromedio("HELADOS", "2026-11-30", "2026-12-01") * 100) / 100, 1.4);
+  // Helados: noviembre 1,1 y diciembre 1,3. Del 30-11 al 01-12 es la mitad y la mitad.
+  assert.equal(Math.round(indicePromedio("HELADOS", "2026-11-30", "2026-12-01") * 100) / 100, 1.2);
   assert.equal(indicePromedio("GENERAL", "2026-01-01", "2026-12-31"), 1);
 });
 
@@ -58,11 +58,32 @@ test("factorDeTemporada: sube hacia el verano, baja hacia el invierno y respeta 
   assert.ok(factorDeTemporada("HELADOS", "2026-04-27", 15, 60) < 1);
   assert.equal(factorDeTemporada("GENERAL", "2026-11-27", 15, 60), 1);
   const navidad = factorDeTemporada("NAVIDENOS", "2026-11-27", 15, 60);
-  assert.ok(navidad <= FACTOR_MAXIMO && navidad > 1.5, `navideños ${navidad}`);
+  assert.ok(navidad <= factorMaximoDe("NAVIDENOS") && navidad > FACTOR_MAXIMO, `navideños ${navidad}`);
   const bajo = factorDeTemporada("NAVIDENOS", "2026-01-10", 15, 60);
   assert.ok(bajo >= FACTOR_MINIMO && bajo < 1);
 });
 
 test("factorDeTemporada: fecha inválida corta con error claro", () => {
   assert.throws(() => factorDeTemporada("HELADOS", "27/11/2026", 10, 60), /Fecha inválida/);
+});
+
+test("navideños y cervezas tienen un tope más alto para diciembre; el resto sigue en 2,5", () => {
+  assert.equal(factorMaximoDe("NAVIDENOS"), 6);
+  assert.equal(factorMaximoDe("CERVEZAS_Y_VINOS"), 3);
+  assert.equal(factorMaximoDe("ALMACEN"), FACTOR_MAXIMO);
+  for (const tope of Object.values(FACTOR_MAXIMO_POR_GRUPO)) assert.ok((tope as number) >= FACTOR_MAXIMO);
+  // A fines de noviembre se pide para diciembre: más de 2,5 veces lo que se vendió, sin pasar el tope.
+  const pan = factorDeTemporada("NAVIDENOS", "2026-11-28", 15, 60);
+  assert.ok(pan > 2.5 && pan <= 6, `navideños ${pan}`);
+  const cerveza = factorDeTemporada("CERVEZAS_Y_VINOS", "2026-11-28", 14, 60);
+  assert.ok(cerveza > 1.5 && cerveza <= 3, `cerveza ${cerveza}`);
+});
+
+test("índices reales aprobados: diciembre es el pico de navideños y cervezas; los helados pican en verano", () => {
+  const dic = 11;
+  assert.ok(INDICE_ESTACIONAL.NAVIDENOS[dic] > 4);
+  assert.ok(INDICE_ESTACIONAL.NAVIDENOS[10] < 1);
+  assert.ok(INDICE_ESTACIONAL.CERVEZAS_Y_VINOS[dic] >= 1.9);
+  assert.ok(INDICE_ESTACIONAL.HELADOS[1] > INDICE_ESTACIONAL.HELADOS[5] * 3);
+  assert.ok(INDICE_ESTACIONAL.GOLOSINAS[7] > INDICE_ESTACIONAL.GOLOSINAS[0]);
 });

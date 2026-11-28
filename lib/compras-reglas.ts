@@ -61,15 +61,18 @@ export const COBERTURA_POR_GRUPO: Readonly<Record<GrupoCompra, number>> = {
  * meses: 1 es un mes "normal", 1,5 es un 50% más de venta. Hemisferio sur.
  */
 export const INDICE_ESTACIONAL: Readonly<Record<GrupoCompra, readonly number[]>> = {
-  //            ene  feb  mar  abr  may  jun  jul  ago  sep  oct  nov  dic
-  HELADOS:              [1.5, 1.4, 1.2, 0.9, 0.7, 0.5, 0.5, 0.6, 0.8, 1.0, 1.3, 1.5],
-  BEBIDAS:              [1.4, 1.3, 1.1, 0.9, 0.8, 0.7, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4],
-  CERVEZAS_Y_VINOS:     [1.2, 1.1, 1.0, 0.9, 0.9, 0.9, 0.9, 0.9, 1.0, 1.1, 1.2, 1.5],
-  NAVIDENOS:            [0.4, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.4, 0.5, 1.0, 2.0, 4.0],
+  // Helados, bebidas, cervezas/vinos, navideños y golosinas: calculados con las ventas reales de
+  // Bella Vista (nov-2025 a sep-2026, 28-11-2026) y aprobados por Anto. Octubre estimado entre sep y nov.
+  // Los demás grupos siguen siendo puntos de partida sin datos propios.
+  //            ene  feb  mar  abr  may   jun   jul  ago  sep  oct  nov  dic
+  HELADOS:              [1.6, 1.9, 1.8, 0.8, 0.5,  0.5,  0.6, 0.6, 0.7, 0.9, 1.1, 1.3],
+  BEBIDAS:              [1.5, 1.5, 1.2, 0.8, 0.65, 0.65, 0.7, 0.7, 0.8, 0.95, 1.1, 1.4],
+  CERVEZAS_Y_VINOS:     [1.5, 1.2, 1.1, 0.9, 0.7,  0.75, 0.9, 0.85, 0.8, 0.8, 0.9, 1.9],
+  NAVIDENOS:            [0.6, 0.5, 0.6, 0.5, 0.4,  0.4,  0.4, 0.3, 0.4, 0.6, 0.9, 4.4],
   LACTEOS_Y_FIAMBRES:   [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.1],
   CARNES:               [1.1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.1, 1.2, 1.4],
   CONGELADOS:           [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.1],
-  GOLOSINAS:            [0.8, 0.8, 1.2, 1.3, 1.2, 1.2, 1.1, 1.1, 1.0, 1.0, 1.0, 1.1],
+  GOLOSINAS:            [0.6, 0.6, 1.0, 0.9, 1.1,  1.2,  1.25, 1.3, 1.2, 1.1, 1.0, 0.8],
   SNACKS:               [1.1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.1, 1.1, 1.3],
   ALMACEN:              [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.1],
   LIMPIEZA_Y_PERFUMERIA:[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
@@ -79,6 +82,19 @@ export const INDICE_ESTACIONAL: Readonly<Record<GrupoCompra, readonly number[]>>
 /** Tope del ajuste por temporada: nunca se multiplica ni se reduce más que esto de golpe. */
 export const FACTOR_MINIMO = 0.5;
 export const FACTOR_MAXIMO = 2.5;
+
+/**
+ * Tope propio de los grupos con un pico muy marcado (Navidad y Año Nuevo): con el tope general
+ * el pedido de diciembre se quedaba corto (pan dulce y sidra venden más de 4 veces lo normal).
+ */
+export const FACTOR_MAXIMO_POR_GRUPO: Readonly<Partial<Record<GrupoCompra, number>>> = {
+  NAVIDENOS: 6,
+  CERVEZAS_Y_VINOS: 3,
+};
+
+export function factorMaximoDe(grupo: GrupoCompra): number {
+  return FACTOR_MAXIMO_POR_GRUPO[grupo] ?? FACTOR_MAXIMO;
+}
 
 function sinTildes(texto: string): string {
   return texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -170,6 +186,6 @@ export function factorDeTemporada(
   const pasado = indicePromedio(grupo, sumarDias(hoy, -(ventanaDias - 1)), hoy);
   const futuro = indicePromedio(grupo, sumarDias(hoy, 1), sumarDias(hoy, Math.max(1, Math.round(coberturaDias))));
   const bruto = pasado > 0 ? futuro / pasado : 1;
-  const acotado = Math.min(FACTOR_MAXIMO, Math.max(FACTOR_MINIMO, bruto));
+  const acotado = Math.min(factorMaximoDe(grupo), Math.max(FACTOR_MINIMO, bruto));
   return Math.round(acotado * 100) / 100;
 }

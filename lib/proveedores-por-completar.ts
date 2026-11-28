@@ -74,3 +74,24 @@ export function armarListaPorCompletar(
     || b.faltantes.length - a.faltantes.length
     || a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
 }
+
+/**
+ * Teléfono de cada proveedor de la empresa, por nombre (para el botón de WhatsApp de Compras).
+ * Si se pasan `nombres`, devuelve solo esos. Ignora teléfonos vacíos o con solo guiones.
+ */
+export function telefonosDeProveedores(
+  fichas: readonly FichaProveedor[],
+  empresaId: string,
+  nombres?: ReadonlySet<string>,
+): Record<string, string> {
+  const salida: Record<string, string> = {};
+  for (const ficha of fichas) {
+    if (!productoDeEmpresa(ficha.fields, empresaId)) continue;
+    const nombre = textoDe(ficha.fields["NOMBRE FANTASÍA"]);
+    const telefono = textoDe(ficha.fields["TELÉFONO"]);
+    if (!nombre || !/\d/.test(telefono)) continue;
+    if (nombres && !nombres.has(nombre)) continue;
+    salida[nombre] = telefono;
+  }
+  return salida;
+}

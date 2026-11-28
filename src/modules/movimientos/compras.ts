@@ -231,3 +231,61 @@ export function pedidoACsv(grupos: readonly GrupoPedido[]): string {
   }
   return "﻿" + filas.join("\r\n");
 }
+
+/**
+ * Número de WhatsApp en formato internacional (sin "+") a partir de un teléfono argentino
+ * escrito a mano: "3777-592840", "(379) 482-9140", "03777-451185", "(011)1562859809".
+ * Si hay varios números separados por "/" usa el primero. Devuelve null si no se puede armar.
+ */
+export function numeroWhatsApp(telefono: string | undefined | null): string | null {
+  if (!telefono) return null;
+  const primero = telefono.split(/[/;,]/)[0] ?? "";
+  let d = primero.replace(/\D/g, "");
+  if (d.length === 13 && d.startsWith("549")) return d;
+  if (d.length === 12 && d.startsWith("54")) return "549" + d.slice(2);
+  d = d.replace(/^0+/, "");
+  if (d.length === 12) {
+    // código de área + "15" + número: se saca el 15
+    for (const area of [2, 3, 4]) {
+      if (d.slice(area, area + 2) === "15") {
+        d = d.slice(0, area) + d.slice(area + 2);
+        break;
+      }
+    }
+  }
+  return d.length === 10 ? "549" + d : null;
+}
+
+/**
+ * Mensaje(s) de WhatsApp con el pedido de un proveedor. Si la lista es larga se parte en
+ * varios mensajes (WhatsApp no deja pegar textos enormes por enlace).
+ */
+export function mensajesPedidoWhatsApp(grupo: GrupoPedido, sucursal: string, maxCaracteres = 1400): string[] {
+  const lineas = grupo.items.map((i) => {
+    const cajas = i.formatoCompra === "PACK" && i.multiplo > 1 && i.sugerido % i.multiplo === 0
+      ? ` (${nUnidades(i.sugerido / i.multiplo)} caja${i.sugerido / i.multiplo === 1 ? "" : "s"} de ${nUnidades(i.multiplo)})`
+      : "";
+    return `• ${i.nombre}: ${nUnidades(i.sugerido)} u.${cajas}`;
+  });
+  const partes: string[][] = [[]];
+  let largo = 0;
+  for (const linea of lineas) {
+    if (largo + linea.length + 1 > maxCaracteres && partes[partes.length - 1].length > 0) {
+      partes.push([]);
+      largo = 0;
+    }
+    partes[partes.length - 1].push(linea);
+    largo += linea.length + 1;
+  }
+  return partes.map((cuerpo, k) => {
+    const encabezado = partes.length === 1
+      ? `Hola! Te paso el pedido para ${sucursal}:`
+      : `Hola! Pedido para ${sucursal} (parte ${k + 1} de ${partes.length}):`;
+    return `${encabezado}\n\n${cuerpo.join("\n")}${k === partes.length - 1 ? "\n\n¡Gracias!" : ""}`;
+  });
+}
+
+/** Enlace que abre WhatsApp con el mensaje escrito; sin número, WhatsApp deja elegir el contacto. */
+export function enlaceWhatsApp(numero: string | null, mensaje: string): string {
+  return `https://wa.me/${numero ?? ""}?text=${encodeURIComponent(mensaje)}`;
+}

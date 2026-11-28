@@ -20,8 +20,9 @@ import {
   hoyArgentina, ventasPorProductoDeSucursal,
 } from "../lib/compras-datos.js";
 import { juntarVentasDeVentana } from "../lib/compras-ventas.js";
+import { telefonosDeProveedores } from "../lib/proveedores-por-completar.js";
 import {
-  guardarCacheVentas, leerCacheVentas, leerCatalogoCompras, leerProveedores,
+  guardarCacheVentas, leerCacheVentas, leerCatalogoCompras, leerFichasProveedores, leerProveedores,
   leerLotesDeUbicaciones, leerStockDeUbicaciones, leerVentasDelDia,
 } from "../lib/compras-airtable.js";
 import {
@@ -889,10 +890,11 @@ async function manejarComprasSugeridas(req: VercelRequest, res: VercelResponse) 
   }
 
   const clavePack = clavePackDeSucursal(sucursalCore.nombre);
-  const [catalogo, lotes, proveedores] = await Promise.all([
+  const [catalogo, lotes, proveedores, fichasProveedores] = await Promise.all([
     leerCatalogoCompras(autorizado.empresaId, clavePack),
     leerLotesDeUbicaciones(ubicacionesDeSucursal),
     leerProveedores(),
+    leerFichasProveedores(),
   ]);
   // Stock total por producto = suma de sus lotes; el detalle por lote sirve para los vencimientos.
   const stock = new Map<string, number>();
@@ -932,6 +934,9 @@ async function manejarComprasSugeridas(req: VercelRequest, res: VercelResponse) 
       primerVencimiento: i.primerVencimiento, ventaDiaria: i.ventaDiaria,
     }));
   const totalDiscontinuados = resultado.items.filter((i) => i.avisos.includes("DISCONTINUADO")).length;
+  // Teléfonos de los proveedores del pedido (para el botón "Enviar por WhatsApp"); solo los de esta empresa.
+  const telefonosProveedores = telefonosDeProveedores(
+    fichasProveedores, autorizado.empresaId, new Set(items.flatMap((i) => [...i.proveedores])));
 
   return res.status(200).json({
     ok: true, preparando: false, hoy,
@@ -950,6 +955,7 @@ async function manejarComprasSugeridas(req: VercelRequest, res: VercelResponse) 
       unidadesPorVencer: Math.round(enRiesgo.reduce((s, i) => s + i.porVencer, 0)),
     },
     items,
+    telefonosProveedores,
     discontinuadosConMovimiento,
     ventaMuyLenta,
     pocasUnidades,

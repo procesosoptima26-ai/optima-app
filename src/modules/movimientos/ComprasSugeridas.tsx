@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
   agruparPedido,
+  enlaceWhatsApp,
   filtrarCompras,
+  mensajesPedidoWhatsApp,
+  numeroWhatsApp,
   pedidoACsv,
   proveedoresDisponibles,
+  SIN_PROVEEDOR,
   textoAviso,
   textoCriterio,
   textoDiasAlcanza,
@@ -50,6 +54,7 @@ type Respuesta = {
   hayPacks?: boolean;
   resumen?: Resumen;
   items?: ItemCompra[];
+  telefonosProveedores?: Record<string, string>;
   discontinuadosConMovimiento?: Discontinuado[];
   ventaMuyLenta?: ItemCompra[];
   pocasUnidades?: ItemCompra[];
@@ -70,6 +75,8 @@ export default function ComprasSugeridas({ usuario }: { usuario: UsuarioCompras 
   const [pocas, setPocas] = useState<ItemCompra[]>([]);
   const [enRiesgo, setEnRiesgo] = useState<ItemRiesgo[]>([]);
   const [hoy, setHoy] = useState("");
+  const [telefonos, setTelefonos] = useState<Record<string, string>>({});
+  const [copiado, setCopiado] = useState("");
   const [cargando, setCargando] = useState(false);
   const [progreso, setProgreso] = useState<{ listos: number; total: number } | null>(null);
   const [error, setError] = useState("");
@@ -117,6 +124,7 @@ export default function ComprasSugeridas({ usuario }: { usuario: UsuarioCompras 
           continue;
         }
         setItems(datos.items ?? []);
+        setTelefonos(datos.telefonosProveedores ?? {});
         setDiscontinuados(datos.discontinuadosConMovimiento ?? []);
         setLentos(datos.ventaMuyLenta ?? []);
         setPocas(datos.pocasUnidades ?? []);
@@ -138,6 +146,7 @@ export default function ComprasSugeridas({ usuario }: { usuario: UsuarioCompras 
 
   useEffect(() => {
     setItems([]);
+    setTelefonos({});
     setDiscontinuados([]);
     setLentos([]);
     setPocas([]);
@@ -168,6 +177,22 @@ export default function ComprasSugeridas({ usuario }: { usuario: UsuarioCompras 
     enlace.click();
     document.body.removeChild(enlace);
     URL.revokeObjectURL(url);
+  }
+
+  function abrirWhatsApp(proveedorNombre: string, mensaje: string) {
+    const numero = numeroWhatsApp(telefonos[proveedorNombre]);
+    window.open(enlaceWhatsApp(numero, mensaje), "_blank", "noopener,noreferrer");
+  }
+
+  async function copiarPedido(proveedorNombre: string, mensajes: string[]) {
+    try {
+      await navigator.clipboard.writeText(mensajes.join("\n\n"));
+      setCopiado(proveedorNombre);
+      window.setTimeout(() => setCopiado((actual) => (actual === proveedorNombre ? "" : actual)), 3000);
+    } catch {
+      setCopiado("fallo:" + proveedorNombre);
+      window.setTimeout(() => setCopiado(""), 3000);
+    }
   }
 
   return (
@@ -255,6 +280,27 @@ export default function ComprasSugeridas({ usuario }: { usuario: UsuarioCompras 
           {grupos.map((g) => (
             <div key={g.proveedor} className="compras-grupo">
               <h4>{g.proveedor} <small>({g.items.length} productos · {formatear(g.unidades)} u.)</small></h4>
+              {g.proveedor !== SIN_PROVEEDOR && (() => {
+                const mensajes = mensajesPedidoWhatsApp(g, usuario.sucursal);
+                const tel = telefonos[g.proveedor];
+                return (
+                  <div className="mov-header-actions">
+                    {mensajes.map((m, k) => (
+                      <button key={k} type="button" className="mov-refresh-button" onClick={() => abrirWhatsApp(g.proveedor, m)}>
+                        Enviar por WhatsApp{mensajes.length > 1 ? ` (${k + 1} de ${mensajes.length})` : ""}
+                      </button>
+                    ))}
+                    <button type="button" className="mov-refresh-button" onClick={() => void copiarPedido(g.proveedor, mensajes)}>
+                      {copiado === g.proveedor ? "¡Copiado!" : copiado === "fallo:" + g.proveedor ? "No se pudo copiar" : "Copiar pedido"}
+                    </button>
+                    <small>
+                      {tel
+                        ? `Abre el chat con ${tel}. Revisá el mensaje antes de enviarlo.`
+                        : "No tiene teléfono cargado: en WhatsApp elegís el contacto."}
+                    </small>
+                  </div>
+                );
+              })()}
               <div className="mov-history">
                 {g.items.map((i) => (
                   <article key={`${g.proveedor}-${i.productoId}`} className="mov-history-item">

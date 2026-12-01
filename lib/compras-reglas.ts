@@ -154,9 +154,17 @@ function aUtc(fecha: string): number {
   return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 }
 
+/** Índices mensuales (enero..diciembre) por grupo; lo que falte usa los cargados a mano. */
+export type IndicesPorGrupo = Partial<Record<GrupoCompra, readonly number[]>>;
+
 /** Promedio del índice estacional de un grupo entre dos días (incluidos), día por día. */
-export function indicePromedio(grupo: GrupoCompra, desde: string, hasta: string): number {
-  const tabla = INDICE_ESTACIONAL[grupo];
+export function indicePromedio(
+  grupo: GrupoCompra,
+  desde: string,
+  hasta: string,
+  indices?: IndicesPorGrupo,
+): number {
+  const tabla = indices?.[grupo] ?? INDICE_ESTACIONAL[grupo];
   const ini = aUtc(desde);
   const fin = aUtc(hasta);
   let suma = 0;
@@ -182,9 +190,10 @@ export function factorDeTemporada(
   hoy: string,
   coberturaDias: number,
   ventanaDias: number,
+  indices?: IndicesPorGrupo,
 ): number {
-  const pasado = indicePromedio(grupo, sumarDias(hoy, -(ventanaDias - 1)), hoy);
-  const futuro = indicePromedio(grupo, sumarDias(hoy, 1), sumarDias(hoy, Math.max(1, Math.round(coberturaDias))));
+  const pasado = indicePromedio(grupo, sumarDias(hoy, -(ventanaDias - 1)), hoy, indices);
+  const futuro = indicePromedio(grupo, sumarDias(hoy, 1), sumarDias(hoy, Math.max(1, Math.round(coberturaDias))), indices);
   const bruto = pasado > 0 ? futuro / pasado : 1;
   const acotado = Math.min(factorMaximoDe(grupo), Math.max(FACTOR_MINIMO, bruto));
   return Math.round(acotado * 100) / 100;

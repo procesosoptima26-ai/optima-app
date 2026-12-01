@@ -39,7 +39,7 @@
  */
 import { analizarVencimientos, type LoteStock } from "./compras-vencimientos.js";
 import { formatoDeProveedor, pasoDeCompra, type FormatoCompra } from "./compras-proveedores.js";
-import { COBERTURA_POR_GRUPO, NOMBRE_GRUPO, clasificarGrupo, factorDeTemporada, type GrupoCompra } from "./compras-reglas.js";
+import { COBERTURA_POR_GRUPO, NOMBRE_GRUPO, clasificarGrupo, factorDeTemporada, type GrupoCompra, type IndicesPorGrupo } from "./compras-reglas.js";
 
 export const VENTANA_DIAS = 60;
 export const COBERTURA_GENERAL_DIAS = 15;
@@ -95,6 +95,8 @@ export type ParametrosCompra = {
   factorPorCategoria?: Readonly<Record<string, number>>;
   factorGeneral?: number;
   codigosExcluidos?: readonly string[];
+  /** Índices de temporada aprendidos de las ventas reales; lo que falte usa los cargados a mano. */
+  indicesPorGrupo?: IndicesPorGrupo;
 };
 
 export type AvisoCompra =
@@ -266,7 +268,7 @@ export function calcularComprasSugeridas(
       (grupo === "GENERAL" && parametros.coberturaGeneralDias !== undefined ? coberturaGeneral : COBERTURA_POR_GRUPO[grupo]);
     const factorTemporada =
       (categoria ? parametros.factorPorCategoria?.[categoria] : undefined) ??
-      (parametros.factorGeneral !== undefined ? factorGeneral : factorDeTemporada(grupo, parametros.hoy, coberturaDias, ventana));
+      (parametros.factorGeneral !== undefined ? factorGeneral : factorDeTemporada(grupo, parametros.hoy, coberturaDias, ventana, parametros.indicesPorGrupo));
 
     const multiploValido = Number.isFinite(p.multiplo) && (p.multiplo as number) > 0;
     const multiplo = multiploValido ? (p.multiplo as number) : 1;

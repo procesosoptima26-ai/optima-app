@@ -21,9 +21,10 @@ import {
 } from "../lib/compras-datos.js";
 import { juntarVentasDeVentana } from "../lib/compras-ventas.js";
 import { telefonosDeProveedores } from "../lib/proveedores-por-completar.js";
+import { actualizarYCalcularIndices, grupoPorProducto } from "../lib/historial-temporada.js";
 import {
-  guardarCacheVentas, leerCacheVentas, leerCatalogoCompras, leerFichasProveedores, leerProveedores,
-  leerLotesDeUbicaciones, leerStockDeUbicaciones, leerVentasDelDia,
+  guardarCacheVentas, guardarTotalesGrupoDia, leerCacheVentas, leerCatalogoCompras, leerFichasProveedores, leerProveedores,
+  leerLotesDeUbicaciones, leerTotalesGrupoDia, leerStockDeUbicaciones, leerVentasDelDia,
 } from "../lib/compras-airtable.js";
 import {
   destinosTransferencia, validarTransferencia, esMotivoTransferencia,
@@ -911,7 +912,22 @@ async function manejarComprasSugeridas(req: VercelRequest, res: VercelResponse) 
     clavePack,
   });
   const relevantes = armados.filter(esRelevanteParaSucursal);
-  const resultado = calcularComprasSugeridas(relevantes, { hoy });
+  // Índices de temporada aprendidos de las ventas reales. Si algo falla, se usan los cargados a mano.
+  let indicesPorGrupo: Awaited<ReturnType<typeof actualizarYCalcularIndices>> | undefined;
+  if (clavePack) {
+    try {
+      indicesPorGrupo = await actualizarYCalcularIndices(
+        {
+          clave: clavePack, hoy, porDia: ventana.porDia, sucursalCoreId: sucursalCore.id,
+          grupos: grupoPorProducto(armados),
+        },
+        { leer: leerTotalesGrupoDia, guardar: guardarTotalesGrupoDia },
+      );
+    } catch (error) {
+      console.warn("[compras] No se pudieron calcular los índices aprendidos; se usan los fijos.", error);
+    }
+  }
+  const resultado = calcularComprasSugeridas(relevantes, { hoy, indicesPorGrupo });
   // Venta muy lenta (2 u. o menos en 60 días): no entran al pedido, van en una lista aparte.
   const items = resultado.items.filter((i) => i.sugerido > 0 && !i.ventaMuyLenta).sort(ordenUrgencia);
   const ventaMuyLenta = resultado.items.filter((i) => i.sugerido > 0 && i.ventaMuyLenta).sort(ordenUrgencia);
@@ -942,6 +958,7 @@ async function manejarComprasSugeridas(req: VercelRequest, res: VercelResponse) 
     ok: true, preparando: false, hoy,
     sucursal: { id: sucursalCore.id, nombre: sucursalCore.nombre },
     hayPacks: clavePack !== null,
+    temporadaAprendida: Object.keys(indicesPorGrupo ?? {}).length,
     resumen: {
       productosEvaluados: relevantes.length,
       productosFueraDeLista: armados.length - relevantes.length,

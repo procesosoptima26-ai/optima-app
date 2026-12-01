@@ -239,6 +239,44 @@ export async function guardarCacheVentas(dia: string, datos: VentasDelDia): Prom
   await ejecutarRedisReal(["SET", claveCache(baseId, dia), JSON.stringify(datos), "EX", SEGUNDOS_CACHE]);
 }
 
+function claveGrupoDia(baseId: string, sucursalClave: string, dia: string): string {
+  return `optima:compras:grupo-dia:v1:${baseId}:${sucursalClave}:${dia}`;
+}
+
+const DIAS_POR_LECTURA_HISTORIAL = 200;
+
+/** Totales por grupo ya guardados de cada día (los días que no estén simplemente no aparecen). */
+export async function leerTotalesGrupoDia(
+  sucursalClave: string,
+  dias: readonly string[],
+): Promise<Map<string, Record<string, number>>> {
+  const { baseId } = configTablaOperativa("AIRTABLE_MOVIMIENTOS_BASE_ID");
+  const salida = new Map<string, Record<string, number>>();
+  for (let i = 0; i < dias.length; i += DIAS_POR_LECTURA_HISTORIAL) {
+    const tanda = dias.slice(i, i + DIAS_POR_LECTURA_HISTORIAL);
+    const respuesta = await ejecutarRedisReal(["MGET", ...tanda.map((d) => claveGrupoDia(baseId, sucursalClave, d))]);
+    if (!Array.isArray(respuesta)) continue;
+    respuesta.forEach((valor, k) => {
+      if (typeof valor !== "string") return;
+      try {
+        const dato = JSON.parse(valor) as unknown;
+        if (dato && typeof dato === "object" && !Array.isArray(dato)) salida.set(tanda[k], dato as Record<string, number>);
+      } catch { /* un dato dañado se ignora */ }
+    });
+  }
+  return salida;
+}
+
+/** Guarda el total por grupo de un día cerrado. Sin vencimiento: es el historial de temporada. */
+export async function guardarTotalesGrupoDia(
+  sucursalClave: string,
+  dia: string,
+  totales: Record<string, number>,
+): Promise<void> {
+  const { baseId } = configTablaOperativa("AIRTABLE_MOVIMIENTOS_BASE_ID");
+  await ejecutarRedisReal(["SET", claveGrupoDia(baseId, sucursalClave, dia), JSON.stringify(totales)]);
+}
+
 /**
  * Valores que hoy usa el catálogo de la empresa en Producto / Marca / Presentación / Especificación
  * (con repeticiones: después se agrupan). Es solo lectura. Se piden pocos campos para que sea rápido.

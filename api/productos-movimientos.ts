@@ -128,7 +128,7 @@ async function buscarProductoPorCodigo(
   const codigoNormalizado = normalizarCodigo(codigoIngresado);
 
   if (!codigoNormalizado) {
-    throw new Error("El código debe ser numérico");
+    throw new ErrorSolicitud("El código tiene que tener solo números (sin letras ni símbolos)");
   }
 
   const { token, baseId } = configTablaOperativa("AIRTABLE_MOVIMIENTOS_BASE_ID");

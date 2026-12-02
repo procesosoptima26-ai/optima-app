@@ -96,12 +96,26 @@ function leerModulos(valor: unknown): Modulo[] | null {
   return resultado;
 }
 
+/**
+ * Pide a Airtable y, si falla por un error momentáneo (5xx o corte de red), reintenta UNA vez.
+ * Para qué sirve: un tropiezo de Airtable de un instante no debería sacar a una persona de su sesión.
+ * Solo se usa en lecturas (GET), así que repetir el pedido no puede duplicar nada.
+ */
+export async function pedirConReintento(url: URL, init: RequestInit, esperaMs = 300): Promise<Response> {
+  try {
+    const respuesta = await fetch(url, init);
+    if (respuesta.status < 500) return respuesta;
+  } catch {
+    /* corte de red: se reintenta abajo */
+  }
+  await new Promise((resolver) => setTimeout(resolver, esperaMs));
+  return fetch(url, init);
+}
+
 async function leerRegistro(baseId: string, tablaId: string, id: string, token: string): Promise<RegistroAirtable | null> {
   if (!ID_REGISTRO.test(id)) return null;
   const url = new URL(`https://api.airtable.com/v0/${baseId}/${tablaId}/${id}`);
-  const respuesta = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const respuesta = await pedirConReintento(url, { headers: { Authorization: `Bearer ${token}` } });
   if (respuesta.status === 404) return null;
   if (!respuesta.ok) {
     throw new Error(`Fallo consultando Base Maestra (${respuesta.status})`);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { juntarVentasDeVentana, type DependenciasVentas } from "../lib/compras-ventas.js";
+import { juntarVentasDeVentana, renovarVencimientos, type DependenciasVentas } from "../lib/compras-ventas.js";
 import type { VentasDelDia } from "../lib/compras-datos.js";
 
 function armar(opts: { cache?: Record<string, VentasDelDia>; fallan?: string[]; relojPorLlamada?: number } = {}) {
@@ -52,4 +52,26 @@ test("con todo en caché no lee nada", async () => {
   const r = await juntarVentasDeVentana(DIAS.slice(0, 3), "2026-11-27", dep, { limiteMs: 1e9 });
   assert.equal(leidos.length, 0);
   assert.deepEqual(r.pendientes, []);
+});
+
+test("renovar vencimientos pide EXPIRE por cada clave con el plazo indicado", async () => {
+  const comandos: Array<Array<string | number>> = [];
+  await renovarVencimientos(["a", "b", "c"], async (c) => { comandos.push(c); return 1; }, 100, 2);
+  assert.deepEqual(comandos, [["EXPIRE", "a", 100], ["EXPIRE", "b", 100], ["EXPIRE", "c", 100]]);
+});
+
+test("renovar vencimientos no falla si Redis rechaza un comando", async () => {
+  const hechos: string[] = [];
+  await renovarVencimientos(["a", "b"], async (c) => {
+    if (c[1] === "a") throw new Error("Redis caído");
+    hechos.push(String(c[1]));
+    return 1;
+  }, 100);
+  assert.deepEqual(hechos, ["b"]);
+});
+
+test("renovar vencimientos con lista vacía no hace nada", async () => {
+  let llamadas = 0;
+  await renovarVencimientos([], async () => { llamadas += 1; return 1; }, 100);
+  assert.equal(llamadas, 0);
 });

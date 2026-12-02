@@ -10,6 +10,7 @@
  */
 import { configTablaOperativa, productoDeEmpresa } from "./alcance-operativo.js";
 import { ejecutarRedisReal } from "./bloqueo-ventas.js";
+import { renovarVencimientos } from "./compras-ventas.js";
 import { CAMPO_PACK, agregarVentasDelDia, limitesDiaUtc } from "./compras-datos.js";
 import type { ProductoCatalogoCompra, VentasDelDia } from "./compras-datos.js";
 import type { ClaveSucursalCompras } from "./compras-cortes.js";
@@ -20,7 +21,8 @@ type Respuesta = { records?: Registro[]; offset?: string };
 
 const REGISTRO_ID = /^rec[A-Za-z0-9]{14}$/;
 const MAX_PAGINAS = 300;
-const SEGUNDOS_CACHE = 30 * 24 * 3600;
+/** Las ventas de un día cerrado no cambian: se guardan un año, así se pueden borrar los movimientos viejos de Airtable. */
+const SEGUNDOS_CACHE = 400 * 24 * 3600;
 const VERSION_CACHE = "v1";
 
 function variable(nombre: string): string {
@@ -231,6 +233,10 @@ export async function leerCacheVentas(dias: readonly string[]): Promise<Map<stri
       if (dato && typeof dato === "object" && !Array.isArray(dato)) salida.set(dias[i], dato as VentasDelDia);
     } catch { /* un dato dañado se ignora y se vuelve a calcular */ }
   });
+  // Los días guardados con el plazo viejo (30 días) pasan al plazo nuevo. Si falla, no importa.
+  try {
+    await renovarVencimientos([...salida.keys()].map((d) => claveCache(baseId, d)), ejecutarRedisReal, SEGUNDOS_CACHE);
+  } catch { /* la lectura ya está lista */ }
   return salida;
 }
 

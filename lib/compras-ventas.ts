@@ -75,3 +75,20 @@ export async function juntarVentasDeVentana(
 
   return { porDia, pendientes: dias.filter((d) => !porDia.has(d)), errores };
 }
+
+/**
+ * Renueva el vencimiento de las claves ya guardadas (en tandas chicas para no saturar Redis).
+ * Para qué sirve: los días guardados antes de este cambio vencían a los 30 días; así pasan a durar
+ * lo mismo que los nuevos. Nunca frena la pantalla: si falla, los días simplemente vencen como antes.
+ */
+export async function renovarVencimientos(
+  claves: readonly string[],
+  ejecutar: (comando: Array<string | number>) => Promise<unknown>,
+  segundos: number,
+  porTanda = 10,
+): Promise<void> {
+  for (let i = 0; i < claves.length; i += porTanda) {
+    const tanda = claves.slice(i, i + porTanda);
+    await Promise.all(tanda.map((c) => ejecutar(["EXPIRE", c, segundos]).catch(() => undefined)));
+  }
+}

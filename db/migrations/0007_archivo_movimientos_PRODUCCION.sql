@@ -20,8 +20,8 @@ $$;
 CREATE SCHEMA IF NOT EXISTS optima_operativo;
 
 CREATE TABLE optima_operativo.movimientos_archivo (
-  empresa_id TEXT NOT NULL CHECK (empresa_id ~ '^emp_[a-z0-9]{12}$'),
-  airtable_id TEXT NOT NULL CHECK (airtable_id ~ '^rec[A-Za-z0-9]{14}$'),
+  empresa_id TEXT NOT NULL CHECK (length(empresa_id) = 16 AND left(empresa_id, 4) = 'emp_'),
+  airtable_id TEXT NOT NULL CHECK (length(airtable_id) = 17 AND left(airtable_id, 3) = 'rec'),
   numero BIGINT,
   fecha_hora TIMESTAMPTZ NOT NULL,
   tipo TEXT,

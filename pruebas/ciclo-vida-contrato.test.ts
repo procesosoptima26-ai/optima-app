@@ -101,7 +101,8 @@ test("cada permiso del Core está clasificado como LECTURA o ESCRITURA", () => {
   assert.equal(Object.keys(NATURALEZA_DEL_PERMISO).length, PERMISOS.length);
   // Todo lo que se llama ver/exportar es lectura; el resto modifica algo.
   for (const permiso of PERMISOS) {
-    const esperado = permiso.endsWith(".ver") || permiso === "reportes.exportar" ? "LECTURA" : "ESCRITURA";
+    const soloMiran = ["reportes.exportar", "cuentasCorrientes.exportar", "cuentasCorrientes.verSocios"];
+    const esperado = permiso.endsWith(".ver") || soloMiran.includes(permiso) ? "LECTURA" : "ESCRITURA";
     assert.equal(NATURALEZA_DEL_PERMISO[permiso], esperado, permiso);
   }
 });

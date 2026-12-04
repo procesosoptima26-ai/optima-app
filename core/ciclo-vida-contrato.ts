@@ -165,6 +165,12 @@ export const NATURALEZA_DEL_PERMISO: Readonly<Record<Permiso, "LECTURA" | "ESCRI
   "administracion.gestionarCheques": "ESCRITURA",
   "administracion.gestionarBancos": "ESCRITURA",
   "administracion.configurar": "ESCRITURA",
+  // Cuentas Corrientes: ver, ver socios y exportar siguen disponibles en SOLO_LECTURA.
+  "cuentasCorrientes.ver": "LECTURA",
+  "cuentasCorrientes.cargar": "ESCRITURA",
+  "cuentasCorrientes.anular": "ESCRITURA",
+  "cuentasCorrientes.verSocios": "LECTURA",
+  "cuentasCorrientes.exportar": "LECTURA",
   "facturacion.ver": "LECTURA",
   "facturacion.crear": "ESCRITURA",
   "reportes.ver": "LECTURA",

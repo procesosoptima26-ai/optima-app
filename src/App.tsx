@@ -7,6 +7,7 @@ import GestionSucursales from "./modules/usuarios/GestionSucursales";
 import ConsultaEmpresa from "./modules/usuarios/ConsultaEmpresa";
 import ConsultaPlataforma from "./modules/usuarios/ConsultaPlataforma";
 import Administracion from "./modules/administracion/Administracion";
+import CuentasCorrientes from "./modules/cuentas-corrientes/CuentasCorrientes";
 import InvitarUsuarios from "./modules/usuarios/InvitarUsuarios";
 import ListadoUsuarios from "./modules/usuarios/ListadoUsuarios";
 import { permiteAccionUI, permiteModoMovimientoUI } from "./config/permisos-vista";
@@ -99,6 +100,7 @@ type VistaActiva =
   | "inventario"
   | "movimientos"
   | "administracion"
+  | "cuentasCorrientes"
   | "facturacion"
   | "reportes"
   | "ajustes"
@@ -111,6 +113,7 @@ type MenuIconKey =
   | "inventario"
   | "movimientos"
   | "administracion"
+  | "cuentasCorrientes"
   | "facturacion"
   | "reportes"
   | "ajustes"
@@ -151,6 +154,11 @@ const itemsMenu: ItemMenu[] = [
     icono: "administracion",
   },
   {
+    id: "cuentasCorrientes",
+    etiqueta: "CUENTAS CORRIENTES",
+    icono: "cuentasCorrientes",
+  },
+  {
     id: "facturacion",
     etiqueta: "FACTURACIÓN",
     icono: "facturacion",
@@ -177,6 +185,7 @@ const moduloPorVista: Record<ModuloVista, string> = {
   inventario: "INVENTARIO",
   movimientos: "MOVIMIENTOS",
   administracion: "ADMINISTRACION",
+  cuentasCorrientes: "CUENTAS_CORRIENTES",
   facturacion: "FACTURACION",
   reportes: "REPORTES",
   ajustes: "AJUSTES",
@@ -404,6 +413,7 @@ function renderIcon(icono: MenuIconKey) {
     case "movimientos":
       return <IconMovements />;
     case "administracion":
+    case "cuentasCorrientes":
       return <IconAdministration />;
     case "facturacion":
       return <IconAutomation />;
@@ -637,9 +647,9 @@ function App() {
       const moduloRequerido = moduloPorVista[item.id];
       const permisoVer = {
         inventario: "inventario.ver", movimientos: "movimientos.ver",
-        administracion: "administracion.ver", facturacion: "facturacion.ver",
-        reportes: "reportes.ver", ajustes: "ajustes.ver",
-      }[item.id as "inventario" | "movimientos" | "administracion" | "facturacion" | "reportes" | "ajustes"];
+        administracion: "administracion.ver", cuentasCorrientes: "cuentasCorrientes.ver",
+        facturacion: "facturacion.ver", reportes: "reportes.ver", ajustes: "ajustes.ver",
+      }[item.id as "inventario" | "movimientos" | "administracion" | "cuentasCorrientes" | "facturacion" | "reportes" | "ajustes"];
       return usuarioSesion.modulos.includes(moduloRequerido) &&
         Boolean(permisoVer && usuarioSesion.permisos?.includes(permisoVer));
     });
@@ -658,9 +668,9 @@ function App() {
     const moduloRequerido = moduloPorVista[vista];
     const permisoVer = {
       inventario: "inventario.ver", movimientos: "movimientos.ver",
-      administracion: "administracion.ver", facturacion: "facturacion.ver",
-      reportes: "reportes.ver", ajustes: "ajustes.ver",
-    }[vista as "inventario" | "movimientos" | "administracion" | "facturacion" | "reportes" | "ajustes"];
+      administracion: "administracion.ver", cuentasCorrientes: "cuentasCorrientes.ver",
+      facturacion: "facturacion.ver", reportes: "reportes.ver", ajustes: "ajustes.ver",
+    }[vista as "inventario" | "movimientos" | "administracion" | "cuentasCorrientes" | "facturacion" | "reportes" | "ajustes"];
     return usuarioSesion.modulos.includes(moduloRequerido) &&
       Boolean(permisoVer && usuarioSesion.permisos?.includes(permisoVer));
   }
@@ -1849,6 +1859,10 @@ if (vistaActiva === "administracion") {
   return <Administracion usuario={usuarioSesion} />;
 }
 
+    if (vistaActiva === "cuentasCorrientes") {
+      return <CuentasCorrientes usuario={usuarioSesion} />;
+    }
+
     if (vistaActiva === "usuario") {
       return renderUsuario();
     }
@@ -1957,6 +1971,19 @@ if (vistaActiva === "administracion") {
                     {renderIcon("administracion")}
                   </span>
                   <strong>ADMINISTRACIÓN</strong>
+                </button>
+              )}
+
+              {itemMenuVisible("cuentasCorrientes") && (
+                <button
+                  className={`side-menu-item ${
+                    vistaActiva === "cuentasCorrientes" ? "side-menu-item-active" : ""
+                  }`}
+                  type="button"
+                  onClick={() => cambiarVista("cuentasCorrientes")}
+                >
+                  <span className="side-menu-icon">{renderIcon("cuentasCorrientes")}</span>
+                  <strong>CUENTAS CORRIENTES</strong>
                 </button>
               )}
 

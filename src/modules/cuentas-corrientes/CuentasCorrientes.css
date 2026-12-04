@@ -1,0 +1,42 @@
+/* Cuentas Corrientes — complementa las clases adm- de Administración. */
+.cc-resumen { grid-template-columns: repeat(3, 1fr); }
+.cc-monto { color: var(--optima-blue); }
+.cc-monto-positivo { color: #15803d !important; }
+.cc-monto-negativo { color: #b91c1c !important; }
+
+.cc-lista { display: flex; flex-direction: column; gap: 8px; }
+.cc-fila { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) auto; align-items: center; gap: 12px; width: 100%;
+  padding: 14px 16px; text-align: left; font: inherit; cursor: pointer; background: rgba(255,255,255,.97);
+  border: 1px solid var(--optima-border); border-radius: 18px; box-shadow: 0 8px 24px rgba(15,23,42,.06); }
+.cc-fila:hover, .cc-fila:focus-visible { border-color: rgba(8,63,136,.35); }
+.cc-fila-nombre strong { display: block; color: var(--optima-blue); font-size: 16px; }
+.cc-fila-nombre span, .cc-fila-datos span { display: block; color: var(--optima-muted); font-size: 13px; }
+.cc-fila-saldo { text-align: right; }
+.cc-fila-saldo small { display: block; color: var(--optima-muted); font-size: 12px; font-weight: 800; text-transform: uppercase; }
+.cc-fila-saldo strong { font-size: 19px; white-space: nowrap; }
+
+.cc-barra { display: flex; justify-content: space-between; gap: 10px; }
+.cc-ficha-cabecera { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.cc-ficha-cabecera .cc-fila-saldo strong { font-size: 26px; }
+
+.cc-pendientes { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cc-pendientes li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 12px; background: #f8fafc; }
+
+.cc-check { display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+.cc-tabla-contenedor { overflow-x: auto; margin-top: 12px; }
+.cc-tabla { width: 100%; border-collapse: collapse; font-size: 14px; }
+.cc-tabla th { text-align: left; padding: 8px; color: var(--optima-green-dark); font-size: 12px; text-transform: uppercase; border-bottom: 2px solid var(--optima-border); }
+.cc-tabla td { padding: 9px 8px; vertical-align: top; border-bottom: 1px solid #e2e8f0; }
+.cc-num { text-align: right !important; white-space: nowrap; }
+.cc-detalle { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 3px; color: var(--optima-muted); font-size: 12px; }
+.cc-aplicaciones { flex-direction: column; }
+.cc-etiqueta { padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; font-weight: 700; }
+.cc-en-espera td { background: #fffbeb; }
+
+@media (max-width: 760px) {
+  .cc-resumen { grid-template-columns: 1fr; }
+  .cc-fila { grid-template-columns: 1fr auto; }
+  .cc-fila-datos { grid-column: 1 / -1; grid-row: 2; }
+  .cc-ficha-cabecera { flex-direction: column; align-items: flex-start; }
+  .cc-ficha-cabecera .cc-fila-saldo { text-align: left; }
+}

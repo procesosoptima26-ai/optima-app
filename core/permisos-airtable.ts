@@ -26,6 +26,13 @@ export const CAMPOS_PERMISOS = {
     GESTIONAR_BANCOS: "administracion.gestionarBancos",
     CONFIGURAR: "administracion.configurar",
   },
+  PERMISOS_CUENTAS_CORRIENTES: {
+    VER: "cuentasCorrientes.ver",
+    CARGAR: "cuentasCorrientes.cargar",
+    ANULAR: "cuentasCorrientes.anular",
+    VER_SOCIOS: "cuentasCorrientes.verSocios",
+    EXPORTAR: "cuentasCorrientes.exportar",
+  },
   PERMISOS_FACTURACION: {
     VER: "facturacion.ver",
     CREAR: "facturacion.crear",

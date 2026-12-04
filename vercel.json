@@ -99,6 +99,10 @@
     {
       "source": "/api/sucursales",
       "destination": "/api/usuarios?accion=sucursales"
+    },
+    {
+      "source": "/api/cuentas-corrientes",
+      "destination": "/api/administracion/terceros"
     }
   ]
 }

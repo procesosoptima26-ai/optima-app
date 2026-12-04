@@ -28,4 +28,7 @@ export const CAPACIDADES_OPERATIVAS_12C19: readonly DefinicionCapacidadComercial
     permiso: "movimientos.ver", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
   { id: "administracion.terceros.consultar", modulo: "ADMINISTRACION", submodulo: null,
     permiso: "administracion.ver", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  // Cuentas Corrientes, etapa 1 (solo lectura): lista de cuentas, ficha y saldos.
+  { id: "cuentas_corrientes.cuentas.consultar", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.ver", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
 ]);

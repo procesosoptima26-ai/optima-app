@@ -1,0 +1,245 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  aCSV, descargar, dinero, ErrorCC, fechaCorta, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
+  ROLES_CC, TIPOS_CC, type CuentaCC, type FichaCC, type ListaCC,
+} from "./cuentas-corrientes.api";
+import "../administracion/Administracion.css";
+import "./CuentasCorrientes.css";
+
+type Props = { usuario: { empresa: string } };
+type Filtro = "todas" | "cliente" | "proveedor" | "socio" | "conSaldo";
+
+function claseSaldo(saldo: number) {
+  return saldo > 0 ? "cc-monto cc-monto-positivo" : saldo < 0 ? "cc-monto cc-monto-negativo" : "cc-monto";
+}
+
+function Aviso({ error }: { error: unknown }) {
+  if (error instanceof ErrorCC && error.codigo === "CC_NO_CONFIGURADO") {
+    return (
+      <section className="adm-coming-card">
+        <div className="adm-coming-icon">CC</div>
+        <p className="adm-card-kicker">EN PREPARACIÓN</p>
+        <h3>Cuentas corrientes</h3>
+        <p>Este módulo todavía no está habilitado en este entorno.</p>
+      </section>
+    );
+  }
+  return <div className="message message-error">{error instanceof Error ? error.message : "No se pudo cargar la información."}</div>;
+}
+
+export default function CuentasCorrientes({ usuario }: Props) {
+  const [lista, setLista] = useState<ListaCC | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [cargando, setCargando] = useState(true);
+  const [filtro, setFiltro] = useState<Filtro>("conSaldo");
+  const [busqueda, setBusqueda] = useState("");
+  const [cuentaAbierta, setCuentaAbierta] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vigente = true;
+    obtenerCuentasCC()
+      .then((d) => { if (vigente) setLista(d); })
+      .catch((e) => { if (vigente) setError(e); })
+      .finally(() => { if (vigente) setCargando(false); });
+    return () => { vigente = false; };
+  }, []);
+
+  const visibles = useMemo(() => {
+    if (!lista) return [];
+    const texto = busqueda.trim().toLowerCase();
+    return lista.cuentas.filter((c) =>
+      (filtro === "todas" || (filtro === "conSaldo" ? c.saldo !== 0 || c.pendientes > 0 : c.rol === filtro)) &&
+      (!texto || `${c.nombre} ${c.cuit ?? ""}`.toLowerCase().includes(texto)));
+  }, [lista, filtro, busqueda]);
+
+  const filtros: Array<{ id: Filtro; etiqueta: string }> = [
+    { id: "conSaldo", etiqueta: "Con saldo" }, { id: "todas", etiqueta: "Todas" },
+    { id: "cliente", etiqueta: "Clientes" }, { id: "proveedor", etiqueta: "Proveedores" },
+    ...(lista?.permisos.verSocios ? [{ id: "socio" as Filtro, etiqueta: "Socios" }] : []),
+  ];
+
+  function exportarLista() {
+    descargar("cuentas-corrientes.csv", aCSV([
+      ["Cuenta", "CUIT", "Tipo", "Saldo", "Situación", "Comprobantes pendientes", "Importe pendiente", "Más viejo", "Pagos sin aplicar"],
+      ...visibles.map((c) => [c.nombre, c.cuit, ROLES_CC[c.rol] ?? c.rol, c.saldo, leyendaSaldo(c.saldo),
+        String(c.pendientes), c.importePendiente, fechaCorta(c.masViejo), c.sinAplicar]),
+    ]));
+  }
+
+  const encabezado = (
+    <div className="adm-module-title-row">
+      <div>
+        <p className="module-label adm-module-label">MÓDULO</p>
+        <h2>Cuentas corrientes</h2>
+        <p className="adm-module-subtitle">Saldos y movimientos por cliente, proveedor y socio de {usuario.empresa || "la empresa"}.</p>
+      </div>
+      <span className="adm-version-chip">SOLO LECTURA</span>
+    </div>
+  );
+
+  if (cuentaAbierta) {
+    return (
+      <section className="adm-module">
+        {encabezado}
+        <FichaCuenta id={cuentaAbierta} onVolver={() => setCuentaAbierta(null)} />
+      </section>
+    );
+  }
+
+  return (
+    <section className="adm-module">
+      {encabezado}
+      {cargando ? <div className="adm-empty-card">Cargando cuentas…</div> : error ? <Aviso error={error} /> : lista && (
+        <div className="adm-stack">
+          <section className="adm-summary-grid cc-resumen">
+            <article className="adm-summary-card"><span>Te deben</span><strong className="cc-monto-positivo">{dinero(lista.totales.teDeben)}</strong><p>Suma de cuentas a tu favor (sin socios).</p></article>
+            <article className="adm-summary-card"><span>Debés</span><strong className="cc-monto-negativo">{dinero(lista.totales.debes)}</strong><p>Suma de cuentas en contra (sin socios).</p></article>
+            <article className="adm-summary-card"><span>Cuentas con saldo</span><strong>{lista.cuentas.filter((c) => c.saldo !== 0).length}</strong><p>De {lista.cuentas.length} cuentas activas.</p></article>
+          </section>
+
+          <section className="adm-card">
+            <div className="adm-section-heading">
+              <div>
+                <p className="adm-card-kicker">CUENTAS</p>
+                <h3>Saldos por cuenta</h3>
+                <p>Tocá una cuenta para ver todos sus movimientos.</p>
+              </div>
+              {lista.permisos.puedeExportar && <button className="adm-soft-button" type="button" onClick={exportarLista} disabled={!visibles.length}>Descargar CSV</button>}
+            </div>
+            <div className="adm-filter-grid">
+              {filtros.map((f) => (
+                <button key={f.id} type="button" className={filtro === f.id ? "adm-filter-button adm-filter-button-active" : "adm-filter-button"} onClick={() => setFiltro(f.id)}>{f.etiqueta}</button>
+              ))}
+            </div>
+            <input className="adm-search-input" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar por nombre o CUIT…" />
+          </section>
+
+          {visibles.length === 0 ? <div className="adm-empty-card">No hay cuentas para mostrar con este filtro.</div> : (
+            <section className="cc-lista">
+              {visibles.map((c) => <FilaCuenta key={c.id} cuenta={c} onAbrir={() => setCuentaAbierta(c.id)} />)}
+            </section>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FilaCuenta({ cuenta: c, onAbrir }: { cuenta: CuentaCC; onAbrir: () => void }) {
+  return (
+    <button type="button" className="cc-fila" onClick={onAbrir}>
+      <div className="cc-fila-nombre">
+        <strong>{c.nombre}</strong>
+        <span>{ROLES_CC[c.rol] ?? c.rol}{c.cuit ? ` · ${c.cuit}` : ""}{c.compensable ? " · compensable" : ""}</span>
+      </div>
+      <div className="cc-fila-datos">
+        {c.pendientes > 0 && <span>{c.pendientes} pendiente{c.pendientes === 1 ? "" : "s"} · desde {fechaCorta(c.masViejo)}</span>}
+        {c.sinAplicar > 0 && <span>{dinero(c.sinAplicar)} sin aplicar</span>}
+      </div>
+      <div className="cc-fila-saldo">
+        <small>{leyendaSaldo(c.saldo)}</small>
+        <strong className={claseSaldo(c.saldo)}>{dinero(Math.abs(c.saldo))}</strong>
+      </div>
+    </button>
+  );
+}
+
+function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
+  const [ficha, setFicha] = useState<FichaCC | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [soloPendientes, setSoloPendientes] = useState(false);
+
+  useEffect(() => {
+    let vigente = true;
+    obtenerFichaCC(id).then((d) => { if (vigente) setFicha(d); }).catch((e) => { if (vigente) setError(e); });
+    return () => { vigente = false; };
+  }, [id]);
+
+  const volver = <button className="adm-soft-button" type="button" onClick={onVolver}>← Volver a cuentas</button>;
+  if (error) return <div className="adm-stack">{volver}<Aviso error={error} /></div>;
+  if (!ficha) return <div className="adm-stack">{volver}<div className="adm-empty-card">Cargando movimientos…</div></div>;
+
+  const etiquetaDe = new Map(ficha.movimientos.map((m) => [m.id, `${TIPOS_CC[m.tipo] ?? m.tipo}${m.numero ? ` ${m.numero}` : ""} (${fechaCorta(m.fecha)})`]));
+  const movimientos = [...ficha.movimientos].reverse().filter((m) => !soloPendientes || m.pendiente > 0);
+  const pendientes = ficha.movimientos.filter((m) => m.clase === "documento" && m.tipo !== "nota_credito" && m.pendiente > 0);
+
+  function exportar() {
+    if (!ficha) return;
+    descargar(`cuenta-${ficha.cuenta.nombre.replace(/[^\w-]+/g, "_")}.csv`, aCSV([
+      ["Fecha", "Tipo", "Número", "Debe", "Haber", "Saldo", "Pendiente", "Medios", "Sucursal", "Observación"],
+      ...ficha.movimientos.map((m) => [fechaCorta(m.fecha), TIPOS_CC[m.tipo] ?? m.tipo, m.numero, m.debe, m.haber, m.saldo,
+        m.pendiente, m.medios, m.sucursal, m.observacion]),
+    ]));
+  }
+
+  return (
+    <div className="adm-stack">
+      <div className="cc-barra">{volver}{ficha.permisos.puedeExportar && <button className="adm-soft-button" type="button" onClick={exportar}>Descargar CSV</button>}</div>
+
+      <section className="adm-card cc-ficha-cabecera">
+        <div>
+          <p className="adm-card-kicker">{ROLES_CC[ficha.cuenta.rol] ?? ficha.cuenta.rol}{ficha.cuenta.compensable ? " · compensable" : ""}</p>
+          <h3>{ficha.cuenta.nombre}</h3>
+          <p>{ficha.cuenta.cuit ? `CUIT ${ficha.cuenta.cuit}` : "Sin CUIT cargado"}</p>
+        </div>
+        <div className="cc-fila-saldo">
+          <small>{leyendaSaldo(ficha.saldo)}</small>
+          <strong className={claseSaldo(ficha.saldo)}>{dinero(Math.abs(ficha.saldo))}</strong>
+        </div>
+      </section>
+
+      {pendientes.length > 0 && (
+        <section className="adm-card">
+          <p className="adm-card-kicker">PENDIENTES DE CANCELAR</p>
+          <ul className="cc-pendientes">
+            {pendientes.map((m) => (
+              <li key={m.id}>
+                <span>{etiquetaDe.get(m.id)}{m.enEspera ? " · en espera" : ""}</span>
+                <strong>{dinero(m.pendiente)}</strong>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="adm-card">
+        <div className="adm-section-heading">
+          <div><p className="adm-card-kicker">MOVIMIENTOS</p><h3>Detalle de la cuenta</h3><p>Del más nuevo al más viejo. El saldo es el acumulado a esa fecha.</p></div>
+          <label className="cc-check"><input type="checkbox" checked={soloPendientes} onChange={(e) => setSoloPendientes(e.target.checked)} /> Solo con pendiente</label>
+        </div>
+        {movimientos.length === 0 ? <div className="adm-empty-card">Sin movimientos para mostrar.</div> : (
+          <div className="cc-tabla-contenedor">
+            <table className="cc-tabla">
+              <thead><tr><th>Fecha</th><th>Movimiento</th><th className="cc-num">Debe</th><th className="cc-num">Haber</th><th className="cc-num">Saldo</th></tr></thead>
+              <tbody>
+                {movimientos.map((m) => (
+                  <tr key={m.id} className={m.enEspera ? "cc-en-espera" : undefined}>
+                    <td>{fechaCorta(m.fecha)}</td>
+                    <td>
+                      <strong>{TIPOS_CC[m.tipo] ?? m.tipo}{m.numero ? ` ${m.numero}` : ""}</strong>
+                      <div className="cc-detalle">
+                        {m.medios && <span>{m.medios}</span>}
+                        {m.sucursal && <span>{m.sucursal}</span>}
+                        {m.enEspera && <span className="cc-etiqueta">En espera{m.motivoEspera ? `: ${m.motivoEspera}` : ""}</span>}
+                        {m.pendiente > 0 && <span className="cc-etiqueta">{m.clase === "pago" || m.tipo === "nota_credito" ? "Sin aplicar" : "Pendiente"} {dinero(m.pendiente)}</span>}
+                        {m.observacion && <span>{m.observacion}</span>}
+                      </div>
+                      {m.aplicaciones.length > 0 && (
+                        <div className="cc-detalle cc-aplicaciones">
+                          {m.aplicaciones.map((a) => <span key={a.id}>↳ {etiquetaDe.get(a.id) ?? "otro movimiento"}: {dinero(a.importe)}</span>)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="cc-num">{m.debe ? dinero(m.debe) : ""}</td>
+                    <td className="cc-num">{m.haber ? dinero(m.haber) : ""}</td>
+                    <td className={`cc-num ${claseSaldo(m.saldo)}`}>{dinero(m.saldo)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

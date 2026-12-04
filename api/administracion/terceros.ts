@@ -3,6 +3,8 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { exigirAutorizacion } from "../../lib/autorizacion.js";
 import { enlaceProveedorAirtable, leerFichasProveedores } from "../../lib/compras-airtable.js";
 import { armarListaPorCompletar } from "../../lib/proveedores-por-completar.js";
+import { manejarCuentasCorrientes } from "../../handlers/cuentas-corrientes/consulta.js";
+import { crearPoolLecturaCC } from "../../lib/pool-lectura-cuentas-corrientes.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -239,6 +241,9 @@ async function listarTerceros(rol: RolTercero | undefined, empresaAdminId: strin
   return terceros;
 }
 
+// Pool de SOLO LECTURA de cuentas corrientes (se conecta recién en la primera consulta).
+const poolCuentasCorrientes = crearPoolLecturaCC();
+
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse
@@ -249,6 +254,19 @@ export default async function handler(
       return res.status(405).json({
         ok: false,
         error: "Método no permitido",
+      });
+    }
+
+    // Cuentas Corrientes (módulo propio) comparte esta función para no superar el límite
+    // de funciones de Vercel. Tiene su propia autorización: NO usa la de Administración.
+    if (typeof req.query.vista === "string" && req.query.vista.startsWith("cc-")) {
+      return await manejarCuentasCorrientes(req, res, {
+        autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {
+          modulos: ["CUENTAS_CORRIENTES"],
+          permiso: "cuentasCorrientes.ver",
+          capacidadComercial: "cuentas_corrientes.cuentas.consultar",
+        }),
+        pool: poolCuentasCorrientes,
       });
     }
 

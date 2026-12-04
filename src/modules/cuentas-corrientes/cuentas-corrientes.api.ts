@@ -1,0 +1,83 @@
+/** Cuentas Corrientes — llamadas a la API (solo lectura). Importes en CENTAVOS. */
+
+export type CuentaCC = {
+  id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean; terceroId: string;
+  saldo: number; pendientes: number; importePendiente: number; masViejo: string | null; sinAplicar: number;
+};
+export type PermisosCC = { verSocios: boolean; puedeExportar: boolean };
+export type ListaCC = { cuentas: CuentaCC[]; totales: { teDeben: number; debes: number }; permisos: PermisosCC };
+
+export type MovimientoCC = {
+  clase: "documento" | "pago"; id: string; tipo: string; numero: string | null; fecha: string;
+  efecto: number; importe: number; debe: number; haber: number; saldo: number;
+  sucursal: string | null; observacion: string | null; enEspera: boolean; motivoEspera: string | null;
+  importado: boolean; medios: string | null; aplicado: number; pendiente: number;
+  aplicaciones: Array<{ id: string; importe: number }>;
+};
+export type FichaCC = {
+  cuenta: { id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean };
+  saldo: number; movimientos: MovimientoCC[]; permisos: PermisosCC;
+};
+
+/** Error con el código del servidor, para mostrar "en preparación" distinto de un error real. */
+export class ErrorCC extends Error {
+  readonly codigo: string | null;
+  readonly estado: number;
+  constructor(mensaje: string, codigo: string | null, estado: number) {
+    super(mensaje);
+    this.codigo = codigo;
+    this.estado = estado;
+  }
+}
+
+async function pedir<T>(url: string): Promise<T> {
+  const r = await fetch(url, { credentials: "same-origin" });
+  let data: (T & { ok?: boolean; error?: string; codigo?: string }) | null = null;
+  try { data = await r.json(); } catch { /* respuesta no JSON */ }
+  if (!r.ok || !data || data.ok === false) {
+    throw new ErrorCC(data?.error || "No se pudo completar la consulta.", data?.codigo ?? null, r.status);
+  }
+  return data;
+}
+
+export const obtenerCuentasCC = () => pedir<ListaCC>("/api/cuentas-corrientes?vista=cc-cuentas");
+export const obtenerFichaCC = (id: string) =>
+  pedir<FichaCC>(`/api/cuentas-corrientes?vista=cc-ficha&cuenta=${encodeURIComponent(id)}`);
+
+// ---------------------------------------------------------------- formato
+const pesos = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", minimumFractionDigits: 2 });
+export const dinero = (centavos: number) => pesos.format(centavos / 100);
+export const fechaCorta = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "—");
+
+export const ROLES_CC: Record<string, string> = { cliente: "Cliente", proveedor: "Proveedor", socio: "Socio", otro: "Otro" };
+export const TIPOS_CC: Record<string, string> = {
+  factura_emitida: "Factura emitida", remito_emitido: "Remito emitido", factura_recibida: "Factura recibida",
+  remito_recibido: "Remito recibido", comprobante_recibido: "Comprobante", nota_credito: "Nota de crédito",
+  nota_debito: "Nota de débito", prestamo_otorgado: "Préstamo otorgado", prestamo_recibido: "Préstamo recibido",
+  gasto_por_cuenta: "Gasto por cuenta", saldo_inicial: "Saldo inicial", cobro: "Cobro", pago: "Pago",
+};
+
+/** Texto del saldo desde el punto de vista de la empresa (positivo = nos deben). */
+export function leyendaSaldo(saldo: number): string {
+  if (saldo > 0) return "Te debe";
+  if (saldo < 0) return "Le debés";
+  return "Al día";
+}
+
+/** CSV con ; (Excel en español) y comillas escapadas. Los importes salen en pesos con coma decimal. */
+export function aCSV(filas: ReadonlyArray<ReadonlyArray<string | number | null>>): string {
+  const celda = (v: string | number | null) => {
+    const t = v === null ? "" : typeof v === "number" ? (v / 100).toFixed(2).replace(".", ",") : v;
+    // Evita que Excel interprete el texto como fórmula (=, +, -, @).
+    const seguro = /^[=+\-@]/.test(t) && typeof v !== "number" ? `'${t}` : t;
+    return /[";\n]/.test(seguro) ? `"${seguro.replace(/"/g, '""')}"` : seguro;
+  };
+  return "﻿" + filas.map((f) => f.map(celda).join(";")).join("\r\n");
+}
+
+export function descargar(nombre: string, contenido: string) {
+  const url = URL.createObjectURL(new Blob([contenido], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = nombre; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

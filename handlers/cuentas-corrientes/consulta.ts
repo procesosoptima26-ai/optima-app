@@ -103,6 +103,30 @@ SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total
 FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'confirmado'
 ORDER BY fecha, creado_en, id`;
 
+/** Anulados: se muestran tachados en la ficha; no suman al saldo ni salen en el resumen. */
+const SQL_ANULADOS = `
+SELECT 'documento' AS clase, d.id, d.tipo, d.numero, d.fecha, d.efecto, round(d.importe * 100)::bigint AS importe, d.origen,
+  NULL::text AS medios, d.anulado_por, d.anulado_en, d.motivo_anulacion, d.creado_en
+FROM optima_operativo.cc_documentos d WHERE d.cuenta_id = $1 AND d.estado = 'anulado'
+UNION ALL
+SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total * 100)::bigint, p.origen,
+  (SELECT string_agg(DISTINCT m.medio, ', ' ORDER BY m.medio) FROM optima_operativo.cc_pago_medios m WHERE m.pago_id = p.id),
+  p.anulado_por, p.anulado_en, p.motivo_anulacion, p.creado_en
+FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'anulado'
+ORDER BY fecha, creado_en, id`;
+
+export type AnuladoFicha = { clase: "documento" | "pago"; id: string; tipo: string; numero: string | null; fecha: string; efecto: number;
+  importe: number; importado: boolean; medios: string | null; anuladoPor: string | null; anuladoEn: string | null; motivo: string | null;
+  observaciones: ObservacionPublica[] };
+export function armarAnulados(filas: readonly Record<string, unknown>[], observaciones: readonly Record<string, unknown>[] = []): AnuladoFicha[] {
+  const obs = new Map<string, ObservacionPublica[]>();
+  for (const f of observaciones) { const o = armarObservacion(f); (obs.get(o.movimiento) ?? obs.set(o.movimiento, []).get(o.movimiento)!).push(o); }
+  return filas.map((f) => ({ clase: f.clase === "pago" ? "pago" : "documento", id: String(f.id), tipo: String(f.tipo), numero: texto(f.numero),
+    fecha: fecha(f.fecha) ?? "", efecto: entero(f.efecto), importe: entero(f.importe), importado: f.origen === "importado",
+    medios: texto(f.medios), anuladoPor: texto(f.anulado_por), anuladoEn: texto(f.anulado_en), motivo: texto(f.motivo_anulacion),
+    observaciones: obs.get(String(f.id)) ?? [] }));
+}
+
 const SQL_OBSERVACIONES = `
 SELECT o.id, o.documento_id, o.pago_id, o.texto, o.visible_cliente, o.version,
   o.creado_por, o.creado_en, o.modificado_por, o.modificado_en
@@ -353,7 +377,8 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
         const movs = (await c.query(SQL_MOVIMIENTOS, [id])).rows;
         const apls = (await c.query(SQL_APLICACIONES, [id])).rows;
         const obs = (await c.query(SQL_OBSERVACIONES, [id])).rows;
-        return { cuenta, movs, apls, obs };
+        const anulados = (await c.query(SQL_ANULADOS, [id])).rows;
+        return { cuenta, movs, apls, obs, anulados };
       });
       if (!r) return res.status(404).json({ ok: false, error: "No se encontró la cuenta" });
       const movimientos = armarMovimientos(r.movs, r.apls, String(r.cuenta.rol) === "socio", r.obs);
@@ -363,7 +388,7 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
           rol: String(r.cuenta.rol), compensable: r.cuenta.compensable === true },
         aRevisar: motivoRevision(String(r.cuenta.rol), movimientos.length ? movimientos[movimientos.length - 1].saldo : 0),
         saldo: movimientos.length ? movimientos[movimientos.length - 1].saldo : 0,
-        movimientos, permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
+        movimientos, anulados: armarAnulados(r.anulados, r.obs), permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
         sucursales: [...(autorizado.sucursales ?? [])],
       });
     }

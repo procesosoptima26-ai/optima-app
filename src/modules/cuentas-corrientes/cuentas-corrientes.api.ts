@@ -27,9 +27,12 @@ export type ObservacionCC = {
   version: number; creadoPor: string; creadoEn: string; modificadoPor: string | null; modificadoEn: string | null;
 };
 export const LARGO_MAXIMO_OBSERVACION = 1000;
+export type AnuladoCC = { clase: "documento" | "pago"; id: string; tipo: string; numero: string | null; fecha: string; efecto: number;
+  importe: number; importado: boolean; medios: string | null; anuladoPor: string | null; anuladoEn: string | null; motivo: string | null;
+  observaciones: ObservacionCC[] };
 export type FichaCC = {
   cuenta: { id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean };
-  saldo: number; aRevisar: MotivoRevision; movimientos: MovimientoCC[]; permisos: PermisosCC;
+  saldo: number; aRevisar: MotivoRevision; movimientos: MovimientoCC[]; anulados?: AnuladoCC[]; permisos: PermisosCC;
   sucursales?: string[];
 };
 

@@ -3,7 +3,7 @@ import {
   aCSV, crearObservacion, descargar, dinero, editarObservacion, eliminarObservacion, ErrorCC, fechaCorta,
   LARGO_MAXIMO_OBSERVACION, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
   type MovimientoCC, type ObservacionCC, anularPago, numeroComprobante, obtenerPago, type ResultadoPago,
-  ROLES_CC, TIPOS_CC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
+  ROLES_CC, TIPOS_CC, fechaHoraArgentina, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
 import { abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
 import { FormularioAplicar, FormularioPago } from "./FormularioPago";
@@ -170,6 +170,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const [ficha, setFicha] = useState<FichaCC | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [soloPendientes, setSoloPendientes] = useState(false);
+  const [verAnulados, setVerAnulados] = useState(true);
   const [recarga, setRecarga] = useState(0);
   const [resumenAbierto, setResumenAbierto] = useState(false);
   const [desde, setDesde] = useState(desdePorDefecto());
@@ -229,6 +230,17 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const etiquetaDe = new Map(ficha.movimientos.map((m) => [m.id, `${TIPOS_CC[m.tipo] ?? m.tipo}${m.numero
     ? ` ${m.clase === "pago" && !m.importado ? numeroComprobante(m.tipo, m.numero) : m.numero}` : ""} (${fechaCorta(m.fecha)})`]));
   const movimientos = [...ficha.movimientos].reverse().filter((m) => !soloPendientes || m.pendiente > 0);
+  // Anulados intercalados por fecha (del más nuevo al más viejo). No suman al saldo.
+  const anulados = verAnulados && !soloPendientes ? ficha.anulados ?? [] : [];
+  const filas: Array<{ m: MovimientoCC; a?: undefined } | { a: AnuladoCC; m?: undefined }> = [];
+  {
+    const pendientesA = [...anulados].reverse();
+    for (const m of movimientos) {
+      while (pendientesA.length && pendientesA[0].fecha > m.fecha) filas.push({ a: pendientesA.shift()! });
+      filas.push({ m });
+    }
+    for (const a of pendientesA) filas.push({ a });
+  }
   const pendientes = ficha.movimientos.filter((m) => m.clase === "documento" && m.tipo !== "nota_credito" && m.pendiente > 0);
 
   function generarResumen() {
@@ -371,14 +383,42 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
       <section className="adm-card">
         <div className="adm-section-heading">
           <div><p className="adm-card-kicker">MOVIMIENTOS</p><h3>Detalle de la cuenta</h3><p>Del más nuevo al más viejo. El saldo es el acumulado a esa fecha.</p></div>
-          <label className="cc-check"><input type="checkbox" checked={soloPendientes} onChange={(e) => setSoloPendientes(e.target.checked)} /> Solo con pendiente</label>
+          <span className="cc-barra-acciones">
+            {(ficha.anulados?.length ?? 0) > 0 && (
+              <label className="cc-check"><input type="checkbox" checked={verAnulados} onChange={(e) => setVerAnulados(e.target.checked)} /> Ver anulados ({ficha.anulados!.length})</label>
+            )}
+            <label className="cc-check"><input type="checkbox" checked={soloPendientes} onChange={(e) => setSoloPendientes(e.target.checked)} /> Solo con pendiente</label>
+          </span>
         </div>
-        {movimientos.length === 0 ? <div className="adm-empty-card">Sin movimientos para mostrar.</div> : (
+        {filas.length === 0 ? <div className="adm-empty-card">Sin movimientos para mostrar.</div> : (
           <div className="cc-tabla-contenedor">
             <table className="cc-tabla">
               <thead><tr><th>Fecha</th><th>Movimiento</th><th className="cc-num">Debe</th><th className="cc-num">Haber</th><th className="cc-num">Saldo</th></tr></thead>
               <tbody>
-                {movimientos.map((m) => (
+                {filas.map(({ m, a }) => a ? (
+                  <tr key={a.id} className="cc-anulado">
+                    <td>{fechaCorta(a.fecha)}</td>
+                    <td>
+                      <strong className="cc-tachado">{TIPOS_CC[a.tipo] ?? a.tipo}{a.numero ? ` ${a.clase === "pago" && !a.importado ? numeroComprobante(a.tipo, a.numero) : a.numero}` : ""}</strong>
+                      <div className="cc-detalle">
+                        <span className="cc-etiqueta cc-etiqueta-anulado">Anulado</span>
+                        {a.medios && <span className="cc-tachado">{a.medios}</span>}
+                        <span>{a.anuladoPor ? `Por ${a.anuladoPor}` : ""}{a.anuladoEn ? ` el ${fechaHoraArgentina(a.anuladoEn)}` : ""}{a.motivo ? ` · ${a.motivo}` : ""}</span>
+                      </div>
+                      {a.observaciones.length > 0 && (
+                        <div className="cc-detalle">{a.observaciones.map((o) => <span key={o.id}>📝 {o.texto}</span>)}</div>
+                      )}
+                      {a.clase === "pago" && (
+                        <div className="cc-obs-acciones cc-acciones-pago">
+                          <button type="button" className="cc-link" onClick={() => void imprimirRecibo(a.id)}>{a.tipo === "pago" ? "Orden de pago" : "Recibo"}</button>
+                        </div>
+                      )}
+                    </td>
+                    <td className="cc-num cc-tachado">{a.efecto > 0 ? dinero(a.importe) : ""}</td>
+                    <td className="cc-num cc-tachado">{a.efecto < 0 ? dinero(a.importe) : ""}</td>
+                    <td className="cc-num">—</td>
+                  </tr>
+                ) : m && (
                   <tr key={m.id} className={m.enEspera ? "cc-en-espera" : undefined}>
                     <td>{fechaCorta(m.fecha)}</td>
                     <td>

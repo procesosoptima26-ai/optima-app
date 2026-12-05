@@ -6,7 +6,8 @@
 --   2) Guarda el CUIT de la empresa (la que recibe las facturas de compra y emite las de venta).
 --      Con ese CUIT OPTIMA sabe si una factura es de compra o de venta, a quién pertenece,
 --      y avisa si llega una factura que NO está a nombre de la empresa.
---      Se carga el CUIT 30717786706 para las empresas de Frioteka (real y de prueba).
+--      Se carga el CUIT 30717786706 para Frioteka (emp_cirt89292731). En la rama de prueba se corrigió con 0019b
+--      (la empresa de prueba QUIROGAS es emp_xngaq4y32jji). Para otra empresa, cargar su CUIT al darla de alta.
 --   3) Seguridad por empresa; OPTIMA solo puede LEER esta tabla (el CUIT no se cambia desde la aplicación).
 -- =====================================================================
 BEGIN;
@@ -34,8 +35,7 @@ CREATE TABLE optima_operativo.cc_empresa_cuits (
 
 -- Se cargan antes de activar la seguridad por empresa (después solo se puede ver la propia).
 INSERT INTO optima_operativo.cc_empresa_cuits (empresa_id, cuit) VALUES
-  ('emp_cirt89292731', '30717786706'),
-  ('emp_s84ng12hqeq1', '30717786706');
+  ('emp_cirt89292731', '30717786706');
 
 ALTER TABLE optima_operativo.cc_empresa_cuits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE optima_operativo.cc_empresa_cuits FORCE ROW LEVEL SECURITY;

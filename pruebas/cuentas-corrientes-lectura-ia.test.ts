@@ -97,7 +97,10 @@ test("cuenta y estado: lista solo si todo cierra", () => {
   const c = cuentas[1];
   assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], c, false, q), "lista");
   assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, ["algo"], c, false, q), "revisar");
-  assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], c, false, null), "revisar", "sin QR siempre se revisa");
+  assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], c, false, null), "revisar", "foto sin QR se revisa");
+  assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], c, false, null, true), "lista", "PDF digital sin QR puede estar lista");
+  assert.equal(estadoDeLectura({ ...p, desglose: { subtotal: 10000 } }, [], c, false, null, true), "revisar", "PDF que no suma, se revisa");
+  assert.ok(!armarPropuesta("proveedor", null, null, { tipo_comprobante: "factura", total: 1 }, true).avisos.some((a) => /QR/.test(a)), "al PDF no se le pide QR");
   assert.equal(estadoDeLectura({ ...p, desglose: { subtotal: 10000 } }, [], c, false, q), "revisar", "no suma");
   assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], null, false, q), "nueva");
   assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], c, true, q), "repetida");

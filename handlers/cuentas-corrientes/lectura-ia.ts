@@ -129,7 +129,7 @@ const fechaOk = (v: unknown): string | null => {
 const fmt = (c: number) => (c / 100).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Combina el QR (exacto) con lo que leyó la IA y controla todo. No confía en la IA para nada que no pueda verificar. */
-export function armarPropuesta(rol: string, cuitCuenta: string | null, qr: DatosQrArca | null, ia: Record<string, unknown> | null):
+export function armarPropuesta(rol: string, cuitCuenta: string | null, qr: DatosQrArca | null, ia: Record<string, unknown> | null, esPdf = false):
   { propuesta: Propuesta; avisos: string[] } {
   const avisos: string[] = [];
   const clase = qr ? claseComprobante(qr.tipoCmp).clase
@@ -189,7 +189,8 @@ export function armarPropuesta(rol: string, cuitCuenta: string | null, qr: Datos
       avisos.push(`Ojo: el comprobante es del CUIT ${otro} y la cuenta es del CUIT ${cuitCuenta}. ¿Es la cuenta correcta?`);
     }
   }
-  if (!qr) avisos.push("No se pudo leer el código QR: revisá con cuidado número, fecha e importe.");
+  // En un PDF de ARCA el texto es digital (se lee exacto); en una foto, sin QR hay que mirar los números con cuidado.
+  if (!qr && !esPdf) avisos.push("No se pudo leer el código QR: revisá con cuidado número, fecha e importe.");
   if (!ia) avisos.push("La IA no pudo leer la foto: completá a mano lo que falte.");
   if (ia && typeof ia.dudas === "string" && ia.dudas.trim()) avisos.push(`La IA avisa: ${ia.dudas.trim().slice(0, 300)}`);
   const categoria = ia && ["bienes_de_cambio", "gastos", "activos"].includes(String(ia.categoria_sugerida))
@@ -278,14 +279,14 @@ export function elegirCuenta(lado: "emitida" | "recibida" | null, cuentas: reado
 }
 
 export type EstadoLectura = "lista" | "revisar" | "nueva" | "repetida";
-/** "lista" solo si TODO cierra: QR leído, cuenta encontrada, datos completos, desglose exacto y ningún aviso. */
+/** "lista" solo si TODO cierra: QR leído (o PDF digital), cuenta encontrada, datos completos, desglose exacto y ningún aviso. */
 export function estadoDeLectura(p: Propuesta, avisos: readonly string[], cuenta: CuentaEncontrada | null, repetida: boolean,
-  qr: DatosQrArca | null): EstadoLectura {
+  qr: DatosQrArca | null, esPdf = false): EstadoLectura {
   if (repetida) return "repetida";
   if (!cuenta) return "nueva";
   const suma = Object.values(p.desglose).reduce((s, n) => s + (n ?? 0), 0);
   const completa = !!(p.tipo && p.numero && p.fecha && p.importe) && (!p.tipo.startsWith("factura") || suma === p.importe);
-  return qr && completa && avisos.length === 0 ? "lista" : "revisar";
+  return (qr || esPdf) && completa && avisos.length === 0 ? "lista" : "revisar";
 }
 
 const hoyArgentina = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
@@ -347,7 +348,8 @@ export async function manejarLecturaDocumento(req: VercelRequest, res: VercelRes
     });
     const cuenta = elegirCuenta(ident.lado, datos.cuentas);
     const rol = cuenta?.rol ?? (ident.lado === "emitida" ? "cliente" : "proveedor");
-    const { propuesta, avisos } = armarPropuesta(rol, ident.cuit, qr, ia);
+    const esPdf = archivo.mime === "application/pdf";
+    const { propuesta, avisos } = armarPropuesta(rol, ident.cuit, qr, ia, esPdf);
     if (ident.aviso) avisos.unshift(ident.aviso);
     if (propuesta.fecha && propuesta.fecha > hoyArgentina()) avisos.push("La fecha leída es posterior a hoy: revisala.");
     // 4) ¿Ya está cargado? Mismo archivo, o mismo tipo y número en la misma cuenta.
@@ -358,7 +360,7 @@ export async function manejarLecturaDocumento(req: VercelRequest, res: VercelRes
       [cuenta.id, propuesta.tipo, propuesta.numero])).rows.length > 0);
     }
     if (repetida) avisos.unshift("Este comprobante ya está cargado.");
-    const estado = estadoDeLectura(propuesta, avisos, cuenta, repetida, qr);
+    const estado = estadoDeLectura(propuesta, avisos, cuenta, repetida, qr, esPdf);
     return res.status(200).json({ ok: true, estado, propuesta, avisos, mime: archivo.mime,
       tercero: { cuit: ident.cuit, nombre: cuenta?.nombre ?? ident.nombre, rol, lado: ident.lado, cuenta },
       lectura: { modelo: deps.modelo(), qr, ia, leidoEn: new Date().toISOString() } });

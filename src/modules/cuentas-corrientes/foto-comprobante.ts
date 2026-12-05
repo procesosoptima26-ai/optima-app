@@ -54,13 +54,43 @@ export function leerQrDeFoto(archivo: File): Promise<string | null> {
   turnoQr = r.catch(() => null);
   return r;
 }
+/** Prueba la foto entera y, si no encuentra el QR, recortes ampliados: en las facturas de ARCA el QR va abajo,
+ * casi siempre a la izquierda, y en una foto de celular queda chico. */
 async function leerQrAhora(archivo: File): Promise<string | null> {
   const ID = "cc-lector-qr-oculto";
   let div = document.getElementById(ID);
   if (!div) { div = document.createElement("div"); div.id = ID; div.style.display = "none"; document.body.appendChild(div); }
-  try {
-    const { Html5Qrcode } = await import("html5-qrcode");   // se carga solo cuando hace falta
+  let Html5Qrcode: typeof import("html5-qrcode").Html5Qrcode;
+  try { ({ Html5Qrcode } = await import("html5-qrcode")); } catch { return null; }   // se carga solo cuando hace falta
+  const probar = async (f: File) => {
     const lector = new Html5Qrcode(ID, false);
-    try { return await lector.scanFile(archivo, false); } finally { try { lector.clear(); } catch { /* sin efecto */ } }
-  } catch { return null; }
+    try { return await lector.scanFile(f, false); } catch { return null; } finally { try { lector.clear(); } catch { /* sin efecto */ } }
+  };
+  const directo = await probar(archivo);
+  if (directo) return directo;
+  // Recortes: [x, y, ancho, alto] como fracción de la foto.
+  const recortes: Array<[number, number, number, number]> = [[0, 0.5, 0.5, 0.5], [0, 0.6, 0.6, 0.4], [0, 0.5, 1, 0.5], [0.5, 0.5, 0.5, 0.5], [0, 0, 1, 1]];
+  let img: HTMLImageElement | null = null;
+  const url = URL.createObjectURL(archivo);
+  try {
+    img = await new Promise<HTMLImageElement>((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = url; });
+    for (const [x, y, w, h] of recortes) {
+      const sx = Math.round(img.naturalWidth * x), sy = Math.round(img.naturalHeight * y);
+      const sw = Math.round(img.naturalWidth * w), sh = Math.round(img.naturalHeight * h);
+      // Se lleva el recorte a unos 1200 px de lado: ni tan chico que se pierdan los cuadritos, ni tan grande que el lector falle.
+      const escala = Math.min(3, 1200 / Math.max(sw, sh));
+      const lienzo = document.createElement("canvas");
+      lienzo.width = Math.round(sw * escala); lienzo.height = Math.round(sh * escala);
+      const g = lienzo.getContext("2d");
+      if (!g) return null;
+      g.fillStyle = "#fff"; g.fillRect(0, 0, lienzo.width, lienzo.height);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(img, sx, sy, sw, sh, 0, 0, lienzo.width, lienzo.height);
+      const blob = await new Promise<Blob | null>((ok) => lienzo.toBlob(ok, "image/png"));
+      if (!blob) continue;
+      const texto = await probar(new File([blob], "recorte.png", { type: "image/png" }));
+      if (texto) return texto;
+    }
+    return null;
+  } catch { return null; } finally { URL.revokeObjectURL(url); }
 }

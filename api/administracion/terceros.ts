@@ -12,6 +12,7 @@ import { manejarFirma } from "../../handlers/cuentas-corrientes/firmas.js";
 import { manejarFirmaRemota, manejarLinkFirma } from "../../handlers/cuentas-corrientes/firma-remota.js";
 import { manejarLinkResumen, manejarResumenRemoto } from "../../handlers/cuentas-corrientes/resumen-remoto.js";
 import { manejarCheque } from "../../handlers/cuentas-corrientes/cheques.js";
+import { manejarLecturaDocumento, MODELO_POR_DEFECTO } from "../../handlers/cuentas-corrientes/lectura-ia.js";
 import { manejarDocumento } from "../../handlers/cuentas-corrientes/documentos.js";
 import { manejarCompensacion } from "../../handlers/cuentas-corrientes/compensaciones.js";
 
@@ -323,6 +324,19 @@ export default async function handler(
       // PÚBLICO a propósito: la persona que firma no tiene usuario. La protege el código secreto del link.
       if (req.query.vista === "cc-firma-remota") {
         return await manejarFirmaRemota(req, res, { pool: poolEscrituraCuentasCorrientes });
+      }
+      if (req.query.vista === "cc-documento-lectura") {
+        // Lee la foto con IA y PROPONE los datos; no guarda nada (se guarda al confirmar el comprobante).
+        return await manejarLecturaDocumento(req, res, {
+          autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.cargar",
+            capacidadComercial: "cuentas_corrientes.documentos.cargar",
+          }),
+          pool: poolCuentasCorrientes,
+          clave: () => process.env.OPTIMA_IA_GEMINI_KEY?.trim() || undefined,
+          modelo: () => process.env.OPTIMA_IA_GEMINI_MODELO?.trim() || MODELO_POR_DEFECTO,
+        });
       }
       if (req.query.vista === "cc-cheque") {
         return await manejarCheque(req, res, {

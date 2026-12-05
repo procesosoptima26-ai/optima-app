@@ -116,3 +116,10 @@
 /* Tarjetas que filtran (cheques recibidos) */
 .cc-tarjeta-boton { text-align: left; cursor: pointer; font: inherit; }
 .cc-acciones-cheque { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+
+/* Carga por foto */
+.cc-foto-carga { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px; }
+.cc-foto-carga label { cursor: pointer; }
+.cc-foto-miniatura { height: 64px; border-radius: 8px; border: 1px solid var(--optima-border); }
+.cc-deshabilitado { opacity: .6; pointer-events: none; }
+.cc-aviso-revisar ul { margin: 6px 0 0 18px; padding: 0; }

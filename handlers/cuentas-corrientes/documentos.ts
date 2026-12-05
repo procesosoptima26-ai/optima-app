@@ -13,6 +13,7 @@
  *   - Nota de crédito: se puede aplicar a facturas de la misma cuenta en el mismo paso o después.
  *   - CUIT: se controla el dígito verificador; si el tercero ya existe se le agrega el rol, sin duplicarlo.
  */
+import { leerImagen, type MimeImagen } from "./imagenes.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import type { ConexionPgNode183, PoolPgNode183 } from "../../core/adaptador-pg-node-12c183.js";
 import { esIdEmpresaEstable } from "../../lib/empresa-estable.js";
@@ -104,7 +105,9 @@ function leerAplicaciones(v: unknown): AplicacionPedido[] | null {
 export type PedidoDocumento =
   | { accion: "cargar"; cuenta: string; tipo: string; lado: "emitida" | "recibida" | null; numero: string | null; fecha: string;
       sucursal: string | null; importe: number; desglose: Desglose | null; categoria: string | null; observacion: string | null;
-      aplicaciones: AplicacionPedido[]; vencimiento: string | null }
+      aplicaciones: AplicacionPedido[]; vencimiento: string | null;
+      /** Foto del comprobante y lo que propuso la IA (carga por foto). */
+      foto?: { bytes: Buffer; mime: MimeImagen; lectura: Record<string, unknown> | null } | null }
   | { accion: "aplicar_nc"; notaCredito: string; aplicaciones: AplicacionPedido[] }
   | { accion: "espera"; documento: string; enEspera: boolean; motivo: string | null }
   | { accion: "anular"; documento: string; motivo: string }
@@ -116,7 +119,7 @@ export function leerPedidoDocumento(cuerpo: unknown): PedidoDocumento | string |
   const c = cuerpo;
   if (c.accion === "cargar") {
     if (!claves(c, ["accion", "cuenta", "tipo", "fecha", "importe", "aplicaciones"],
-      ["lado", "numero", "sucursal", "desglose", "categoria", "observacion", "vencimiento"])) return null;
+      ["lado", "numero", "sucursal", "desglose", "categoria", "observacion", "vencimiento", "foto", "lecturaIa"])) return null;
     if (typeof c.cuenta !== "string" || !UUID.test(c.cuenta) || typeof c.tipo !== "string" || !fechaValida(c.fecha) ||
       !centavos(c.importe)) return null;
     const lado = c.lado == null ? null : c.lado === "emitida" || c.lado === "recibida" ? c.lado : undefined;
@@ -151,6 +154,17 @@ export function leerPedidoDocumento(cuerpo: unknown): PedidoDocumento | string |
       desglose = d;
     }
     if (FACTURAS.includes(c.tipo) && !desglose) return "Las facturas necesitan el desglose de impuestos.";
+    let foto: { bytes: Buffer; mime: MimeImagen; lectura: Record<string, unknown> | null } | null = null;
+    if (c.foto != null) {
+      const img = leerImagen(c.foto);
+      if (!img) return "La foto no es válida (JPEG, PNG o WEBP de hasta 2 MB).";
+      let lectura: Record<string, unknown> | null = null;
+      if (c.lecturaIa != null) {
+        if (typeof c.lecturaIa !== "object" || Array.isArray(c.lecturaIa) || JSON.stringify(c.lecturaIa).length > 19_000) return null;
+        lectura = c.lecturaIa as Record<string, unknown>;
+      }
+      foto = { ...img, lectura };
+    } else if (c.lecturaIa != null) return null;
     let vencimiento: string | null = null;
     if (c.vencimiento != null && c.vencimiento !== "") {
       if (!fechaValida(c.vencimiento) || c.tipo === "nota_credito") return null;
@@ -162,7 +176,7 @@ export function leerPedidoDocumento(cuerpo: unknown): PedidoDocumento | string |
     if (aplicaciones.length && c.tipo !== "nota_credito") return null;
     if (aplicaciones.reduce((s, a) => s + a.importe, 0) > c.importe) return "Lo aplicado supera el importe de la nota de crédito.";
     return { accion: "cargar", cuenta: c.cuenta, tipo: c.tipo, lado, numero, fecha: c.fecha as string, sucursal, importe: c.importe,
-      desglose, categoria, observacion, aplicaciones, vencimiento };
+      desglose, categoria, observacion, aplicaciones, vencimiento, foto };
   }
   if (c.accion === "aplicar_nc") {
     if (!claves(c, ["accion", "notaCredito", "aplicaciones"]) || typeof c.notaCredito !== "string" || !UUID.test(c.notaCredito)) return null;
@@ -279,9 +293,14 @@ export async function ejecutarDocumento(c: ConexionPgNode183, empresa: string, a
         VALUES ($1, $2, $3::numeric, $4::numeric, $5::numeric, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric)`,
       [id, empresa, ...CAMPOS_DESGLOSE.map((k) => pesos(d[k]))]);
     }
+    if (p.foto) {
+      await c.query(`INSERT INTO optima_operativo.cc_documento_imagenes (empresa_id, documento_id, mime, imagen, sha256, lectura_ia, creado_por)
+        VALUES ($1, $2, $3, $4, encode(sha256($4), 'hex'), $5::jsonb, $6)`,
+      [empresa, id, p.foto.mime, p.foto.bytes, p.foto.lectura == null ? null : JSON.stringify(p.foto.lectura), autor.nombre]);
+    }
     await insertarAplicacionesNC(c, empresa, p.cuenta, id, p.aplicaciones, autor.nombre);
     await auditar(c, empresa, "cc_documentos", id, "alta", autor.id, null,
-      { tipo: p.tipo, efecto, numero: p.numero, fecha: p.fecha, importe: p.importe, desglose: p.desglose, aplicaciones: p.aplicaciones },
+      { tipo: p.tipo, efecto, numero: p.numero, fecha: p.fecha, importe: p.importe, desglose: p.desglose, aplicaciones: p.aplicaciones, porFoto: !!p.foto },
       "comprobante cargado");
     const aplicado = p.aplicaciones.reduce((s, a) => s + a.importe, 0);
     return { documento: id, efecto, aplicado };

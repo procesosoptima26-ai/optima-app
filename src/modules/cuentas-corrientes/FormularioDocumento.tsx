@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ChangeEvent } from "react";
 import {
-  aCentavos, altaCuenta, anularDocumento, aplicarNotaCredito, aTextoPesos, cambiarEspera, cargarDocumento, dinero, fechaCorta,
+  aCentavos, altaCuenta, leerFotoComprobante, type PropuestaFoto, anularDocumento, aplicarNotaCredito, aTextoPesos, cambiarEspera, cargarDocumento, dinero, fechaCorta,
   ROLES_CC, TIPOS_CC, type FichaCC, type MovimientoCC,
 } from "./cuentas-corrientes.api";
 import { hoyISO } from "./resumen-cuenta";
+import { leerQrDeFoto, prepararFoto } from "./foto-comprobante";
 import { armarAplicaciones, documentosAplicables, proponer } from "./pagos-logica";
 import { EditorAplicaciones } from "./FormularioPago";
 import {
@@ -33,6 +34,10 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
   const [desglose, setDesglose] = useState<Partial<Record<CampoDesglose, string>>>({});
   const [categoria, setCategoria] = useState("");
   const [vencimiento, setVencimiento] = useState("");
+  const [foto, setFoto] = useState<string | null>(null);
+  const [lectura, setLectura] = useState<Record<string, unknown> | null>(null);
+  const [leyendo, setLeyendo] = useState(false);
+  const [avisosFoto, setAvisosFoto] = useState<string[]>([]);
   const [observacion, setObservacion] = useState("");
   const [aplicaciones, setAplicaciones] = useState<Record<string, string>>({});
   const [revisando, setRevisando] = useState(false);
@@ -51,6 +56,39 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
     setTipo(t); setAplicaciones({}); setError(null);
     if (!LLEVA_NUMERO_FISCAL(t)) setDesglose({});
     if (!RECIBIDOS.includes(t)) setCategoria("");
+  }
+
+  /** Pone en el formulario lo que propuso la lectura (QR + IA). La persona revisa todo antes de guardar. */
+  function aplicarPropuesta(p: PropuestaFoto) {
+    if (p.tipo && tipos.includes(p.tipo)) { setTipo(p.tipo); setAplicaciones({}); }
+    if (p.lado && !ladoPorRol(rol)) setLadoElegido(p.lado);
+    if (p.numero) setNumero(p.numero);
+    if (p.fecha && p.fecha <= hoyISO()) setFecha(p.fecha);
+    if (p.vencimiento) setVencimiento(p.vencimiento);
+    if (p.importe) setImporteTexto(aTextoPesos(p.importe));
+    const d: Partial<Record<CampoDesglose, string>> = {};
+    for (const [k, v] of Object.entries(p.desglose)) if (v) d[k as CampoDesglose] = aTextoPesos(v);
+    setDesglose(d);
+    if (p.categoria) setCategoria(p.categoria);
+  }
+  async function elegirFoto(e: ChangeEvent<HTMLInputElement>) {
+    const archivo = e.target.files?.[0];
+    e.target.value = "";
+    if (!archivo) return;
+    setLeyendo(true); setError(null); setAvisosFoto([]);
+    let b64: string;
+    try { b64 = await prepararFoto(archivo); }
+    catch (err) { setLeyendo(false); setError(mensaje(err, "No se pudo abrir la foto.")); return; }
+    setFoto(b64); setLectura(null);
+    try {
+      const qr = await leerQrDeFoto(archivo);
+      const r = await leerFotoComprobante(ficha.cuenta.id, b64, qr);
+      aplicarPropuesta(r.propuesta);
+      setLectura(r.lectura);
+      setAvisosFoto(r.avisos);
+    } catch (err) {
+      setAvisosFoto([`${mensaje(err, "No se pudo leer la foto.")} Completá los datos a mano; la foto se guarda igual con el comprobante.`]);
+    } finally { setLeyendo(false); }
   }
 
   /** Arma el pedido; devuelve un mensaje si falta algo. */
@@ -72,7 +110,7 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
     if (typeof apls === "string") return apls;
     return { cuenta: ficha.cuenta.id, tipo, lado, numero: num, fecha, sucursal: sucursal || null, importe,
       desglose: d as Record<string, number> | null, categoria: categoria || null, observacion: observacion.trim() || null, aplicaciones: apls,
-      vencimiento: tipo !== "nota_credito" && vencimiento ? vencimiento : null };
+      vencimiento: tipo !== "nota_credito" && vencimiento ? vencimiento : null, foto, lecturaIa: foto ? lectura : null };
   }
   const pedido = armar();
 
@@ -103,6 +141,21 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
       <p className="adm-card-kicker">CARGAR COMPROBANTE</p>
       {!revisando ? (
         <>
+          <div className="cc-foto-carga">
+            <label className={leyendo ? "adm-soft-button cc-deshabilitado" : "adm-soft-button"}>
+              {leyendo ? "Leyendo la foto…" : foto ? "Cambiar foto" : "📷 Cargar con foto"}
+              <input type="file" accept="image/*" capture="environment" hidden disabled={leyendo} onChange={(e) => void elegirFoto(e)} />
+            </label>
+            {foto && <img className="cc-foto-miniatura" src={`data:image/jpeg;base64,${foto}`} alt="Foto del comprobante" />}
+            {foto && !leyendo && <button type="button" className="cc-link" onClick={() => { setFoto(null); setLectura(null); setAvisosFoto([]); }}>Quitar foto</button>}
+            {!foto && !leyendo && <span className="cc-ayuda">Sacale una foto a la factura: OPTIMA lee el QR y la IA completa el formulario. Vos revisás antes de guardar.</span>}
+          </div>
+          {avisosFoto.length > 0 && (
+            <div className="cc-aviso-revisar"><strong>Revisá antes de guardar:</strong>
+              <ul>{avisosFoto.map((a, i) => <li key={i}>{a}</li>)}</ul>
+            </div>
+          )}
+          {foto && !leyendo && avisosFoto.length === 0 && <p className="cc-ayuda">Datos completados desde la foto. Revisalos antes de guardar.</p>}
           <div className="cc-form-fila">
             <label>Tipo
               <select value={tipo} onChange={(e) => cambiarTipo(e.target.value)}>
@@ -186,6 +239,7 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
           )}
           {tipo === "nota_credito" && <p>Aplicado a comprobantes {dinero(aplicadoNC)} · queda disponible {dinero(importe - aplicadoNC)}</p>}
           <p>Después de guardarlo, {leyendaEfecto}.</p>
+          {foto && <p className="cc-ayuda">La foto se guarda junto con el comprobante.</p>}
           <p className="cc-ayuda">Al confirmar ya no se puede modificar: solo anular con motivo.</p>
           <div className="cc-obs-botones">
             <button type="button" className="adm-soft-button" onClick={confirmar} disabled={guardando}>{guardando ? "Guardando…" : "Confirmar y guardar"}</button>

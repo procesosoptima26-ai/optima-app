@@ -3,7 +3,7 @@ import {
   aCSV, crearObservacion, descargar, dinero, editarObservacion, eliminarObservacion, ErrorCC, fechaCorta,
   LARGO_MAXIMO_OBSERVACION, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
   type MovimientoCC, type ObservacionCC, anularPago, numeroComprobante, obtenerPago, type ResultadoPago,
-  ROLES_CC, TIPOS_CC, fechaHoraArgentina, antiguedad, crearLinkResumen, urlResumen, crearLinkFirma, urlFirma, anularCompensacion, numeroCompensacion, obtenerCompensacion, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
+  ROLES_CC, TIPOS_CC, fechaHoraArgentina, obtenerFotoComprobante, antiguedad, crearLinkResumen, urlResumen, crearLinkFirma, urlFirma, anularCompensacion, numeroCompensacion, obtenerCompensacion, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
 import { abrirCompensacion, abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
 import { FormularioAplicar, FormularioPago } from "./FormularioPago";
@@ -215,6 +215,22 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
     } catch (e) {
       ventana.close();
       setAvisoPago(e instanceof Error ? e.message : "No se pudo armar el recibo.");
+    }
+  }
+  async function verFoto(m: MovimientoCC) {
+    const ventana = window.open("", "_blank");   // se abre en el clic: el navegador no la bloquea
+    if (!ventana) { setAvisoPago("El navegador bloqueó la ventana. Permití ventanas emergentes para este sitio."); return; }
+    try {
+      const f = await obtenerFotoComprobante(m.id);
+      if (!/^image\/(jpeg|png|webp)$/.test(f.mime) || !/^[A-Za-z0-9+/]+=*$/.test(f.imagen)) throw new Error("La foto no es válida.");
+      ventana.document.title = etiquetaDe.get(m.id) ?? "Comprobante";
+      ventana.document.body.style.margin = "0";
+      const img = ventana.document.createElement("img");
+      img.src = `data:${f.mime};base64,${f.imagen}`; img.alt = "Foto del comprobante"; img.style.maxWidth = "100%";
+      ventana.document.body.appendChild(img);
+    } catch (e) {
+      ventana.close();
+      setAvisoPago(e instanceof Error ? e.message : "No se pudo abrir la foto.");
     }
   }
   async function generarLink(pagoId: string, etiqueta: string) {
@@ -577,6 +593,11 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                           {ficha.permisos.puedeAnular && (
                             <button type="button" className="cc-link cc-link-peligro" onClick={() => void anular(m)}>Anular</button>
                           )}
+                        </div>
+                      )}
+                      {m.clase === "documento" && m.conFoto && (
+                        <div className="cc-obs-acciones cc-acciones-pago">
+                          <button type="button" className="cc-link" onClick={() => void verFoto(m)}>📷 Ver foto</button>
                         </div>
                       )}
                       {m.clase === "documento" && (ficha.permisos.puedeCargar || ficha.permisos.puedeAnular) && m.tipo !== "saldo_inicial" && (

@@ -96,7 +96,8 @@ SELECT 'documento' AS clase, d.id, d.tipo, d.numero, d.fecha, d.efecto, round(d.
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.estado = 'vigente' AND CASE WHEN d.tipo = 'nota_credito'
               THEN a.nota_credito_id = d.id ELSE a.documento_id = d.id END), 0)::bigint AS aplicado,
-  d.creado_en, false AS firmado, NULL::uuid AS compensacion_id, NULL::integer AS comp_numero, d.vencimiento
+  d.creado_en, false AS firmado, NULL::uuid AS compensacion_id, NULL::integer AS comp_numero, d.vencimiento,
+  EXISTS (SELECT 1 FROM optima_operativo.cc_documento_imagenes i WHERE i.documento_id = d.id) AS con_foto
 FROM optima_operativo.cc_documentos d WHERE d.cuenta_id = $1 AND d.estado = 'confirmado'
 UNION ALL
 SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total * 100)::bigint,
@@ -106,7 +107,7 @@ SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.pago_id = p.id AND a.estado = 'vigente'), 0)::bigint,
   p.creado_en, EXISTS (SELECT 1 FROM optima_operativo.cc_firmas f WHERE f.pago_id = p.id),
-  p.compensacion_id, (SELECT k.numero FROM optima_operativo.cc_compensaciones k WHERE k.id = p.compensacion_id), NULL::date
+  p.compensacion_id, (SELECT k.numero FROM optima_operativo.cc_compensaciones k WHERE k.id = p.compensacion_id), NULL::date, false
 FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'confirmado'
 ORDER BY fecha, creado_en, id`;
 
@@ -359,6 +360,7 @@ export type MovimientoFicha = {
   firmado: boolean;
   compensacion: { id: string; numero: number } | null;
   vencimiento: string | null;
+  conFoto: boolean;
 };
 const compensacionDe = (f: Record<string, unknown>) =>
   f.compensacion_id ? { id: String(f.compensacion_id), numero: Number(f.comp_numero) } : null;
@@ -402,6 +404,7 @@ export function armarMovimientos(
       firmado: f.firmado === true,
       compensacion: compensacionDe(f),
       vencimiento: fecha(f.vencimiento),
+      conFoto: f.con_foto === true,
     };
   });
 }
@@ -469,6 +472,17 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
       });
       if (!r) return res.status(404).json({ ok: false, error: "No se encontró la compensación" });
       return res.status(200).json({ ok: true, compensacion: armarCompensacion(r.k, r.lados) });
+    }
+    if (vista === "cc-documento-imagen") {
+      const id = typeof req.query.id === "string" ? req.query.id.toLowerCase() : "";
+      if (!UUID.test(id)) return res.status(400).json({ ok: false, error: "Comprobante inválido" });
+      const f = await enTransaccionLectura(deps.pool, empresa, async (c) => (await c.query(`SELECT i.mime,
+          replace(encode(i.imagen, 'base64'), E'\n', '') AS imagen
+        FROM optima_operativo.cc_documento_imagenes i JOIN optima_operativo.cc_documentos d ON d.id = i.documento_id
+        JOIN optima_operativo.cc_cuentas cu ON cu.id = d.cuenta_id WHERE i.documento_id = $1 AND ($2::boolean OR cu.rol <> 'socio')`,
+      [id, verSocios])).rows[0]);
+      if (!f) return res.status(404).json({ ok: false, error: "Ese comprobante no tiene foto" });
+      return res.status(200).json({ ok: true, mime: String(f.mime), imagen: String(f.imagen) });
     }
     if (vista === "cc-cheques") {
       const filas = await enTransaccionLectura(deps.pool, empresa, async (c) => (await c.query(SQL_CHEQUES)).rows);

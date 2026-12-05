@@ -25,6 +25,7 @@ export type MovimientoCC = {
   firmado?: boolean;
   compensacion?: { id: string; numero: number } | null;
   vencimiento?: string | null;
+  conFoto?: boolean;
 };
 export type ObservacionCC = {
   id: string; movimiento: string; clase: "documento" | "pago"; texto: string; visibleCliente: boolean;
@@ -145,6 +146,18 @@ export const accionCheque = (cuerpo: { accion: "depositar" | "acreditar"; cheque
 export const ESTADOS_CHEQUE: Record<string, string> = { en_cartera: "En cartera", depositado: "Depositado", acreditado: "Acreditado",
   rechazado: "Rechazado", entregado: "Entregado", anulado: "Anulado" };
 
+// ---------------------------------------------------------------- carga por foto (IA + QR)
+export type PropuestaFoto = {
+  tipo: string | null; lado: "emitida" | "recibida" | null; numero: string | null; fecha: string | null; vencimiento: string | null;
+  importe: number | null; desglose: Record<string, number>; categoria: string | null;
+  fuentes: { numero: "qr" | "ia" | null; fecha: "qr" | "ia" | null; importe: "qr" | "ia" | null };
+};
+export const leerFotoComprobante = (cuenta: string, imagen: string, qrTexto: string | null) =>
+  enviar<{ propuesta: PropuestaFoto; avisos: string[]; lectura: Record<string, unknown>; mime: string }>(
+    "/api/cuentas-corrientes?vista=cc-documento-lectura", { cuenta, imagen, qrTexto });
+export const obtenerFotoComprobante = (id: string) =>
+  pedir<{ mime: string; imagen: string }>(`/api/cuentas-corrientes?vista=cc-documento-imagen&id=${encodeURIComponent(id)}`);
+
 /** El código va después de "#": el navegador no lo manda al servidor ni lo guarda en registros. */
 export const urlFirma = (origen: string, token: string) => `${origen}/firmar.html#t=${token}`;
 const URL_PAGO = "/api/cuentas-corrientes?vista=cc-pago";
@@ -158,7 +171,8 @@ export const obtenerPago = (id: string) => pedir<{ pago: PagoDetalle }>(`/api/cu
 const URL_DOC = "/api/cuentas-corrientes?vista=cc-documento";
 export type CargaDocumento = { cuenta: string; tipo: string; lado: "emitida" | "recibida" | null; numero: string | null; fecha: string;
   sucursal: string | null; importe: number; desglose: Record<string, number> | null; categoria: string | null;
-  observacion: string | null; aplicaciones: AplicacionCarga[]; vencimiento: string | null };
+  observacion: string | null; aplicaciones: AplicacionCarga[]; vencimiento: string | null;
+  foto?: string | null; lecturaIa?: Record<string, unknown> | null };
 export const cargarDocumento = (cuerpo: CargaDocumento) =>
   enviar<{ documento: string; efecto: number; aplicado: number }>(URL_DOC, { accion: "cargar", ...cuerpo });
 export const aplicarNotaCredito = (notaCredito: string, aplicaciones: AplicacionCarga[]) =>

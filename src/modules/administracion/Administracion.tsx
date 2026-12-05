@@ -6,6 +6,7 @@ import TercerosLista from "./Terceros/TercerosLista";
 import ProveedoresPorCompletar from "./Terceros/ProveedoresPorCompletar";
 import PagosAVencer from "./PagosAVencer";
 import ChequesRecibidos from "./ChequesRecibidos";
+import DocumentosCarga from "./DocumentosCarga";
 import "./Administracion.css";
 
 type Props = { usuario: UsuarioSesion };
@@ -52,6 +53,8 @@ export default function Administracion({ usuario }: Props) {
     if (id === "resumen") return puede("administracion.ver");
     // Los datos salen de Cuentas Corrientes: el servidor exige además el permiso de ver cuentas corrientes.
     if (id === "pagosAVencer" || id === "chequesRecibidos") return puede("administracion.ver");
+    // Documentos guarda en Cuentas Corrientes: el servidor exige el permiso CARGAR de cuentas corrientes.
+    if (id === "documentos") return puede("administracion.ver");
     // Cuentas corrientes es un módulo independiente; no exponemos su configuración aquí.
     if (id === "cuentasCorrientes") return false;
     return Boolean(permisoSeccion[id] && puede(permisoSeccion[id]!));
@@ -66,9 +69,9 @@ export default function Administracion({ usuario }: Props) {
     if (seccionSegura === "proveedoresPorCompletar") return <ProveedoresPorCompletar />;
     if (seccionSegura === "pagosAVencer") return <PagosAVencer />;
     if (seccionSegura === "chequesRecibidos") return <ChequesRecibidos />;
+    if (seccionSegura === "documentos") return <DocumentosCarga />;
 
     const contenido = {
-      documentos: { titulo: "Documentos", descripcion: "Facturas, remitos, notas de crédito, gastos, sueldos y recibos." },
       cuentasCorrientes: { titulo: "Cuentas corrientes", descripcion: "Obligaciones, vencimientos, saldos y aplicaciones por tercero." },
       pagos: { titulo: "Cobros y pagos", descripcion: "Operaciones con múltiples medios y aplicación a obligaciones." },
       cheques: { titulo: "Cheques", descripcion: "Cartera, emisión, entrega, depósito, acreditación y rechazos." },

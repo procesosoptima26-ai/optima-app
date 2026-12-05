@@ -152,9 +152,15 @@ export type PropuestaFoto = {
   importe: number | null; desglose: Record<string, number>; categoria: string | null;
   fuentes: { numero: "qr" | "ia" | null; fecha: "qr" | "ia" | null; importe: "qr" | "ia" | null };
 };
-export const leerFotoComprobante = (cuenta: string, imagen: string, qrTexto: string | null) =>
-  enviar<{ propuesta: PropuestaFoto; avisos: string[]; lectura: Record<string, unknown>; mime: string }>(
-    "/api/cuentas-corrientes?vista=cc-documento-lectura", { cuenta, imagen, qrTexto });
+export type EstadoLectura = "lista" | "revisar" | "nueva" | "repetida";
+export type LecturaComprobante = {
+  estado: EstadoLectura; propuesta: PropuestaFoto; avisos: string[]; lectura: Record<string, unknown>; mime: string;
+  tercero: { cuit: string | null; nombre: string | null; rol: string; lado: "emitida" | "recibida" | null;
+    cuenta: { id: string; nombre: string; rol: string } | null };
+};
+/** Lee una foto o PDF: identifica al proveedor/cliente por CUIT y propone los datos. No guarda nada. */
+export const leerComprobante = (archivo: string, qrTexto: string | null) =>
+  enviar<LecturaComprobante>("/api/cuentas-corrientes?vista=cc-documento-lectura", { archivo, qrTexto });
 export const obtenerFotoComprobante = (id: string) =>
   pedir<{ mime: string; imagen: string }>(`/api/cuentas-corrientes?vista=cc-documento-imagen&id=${encodeURIComponent(id)}`);
 

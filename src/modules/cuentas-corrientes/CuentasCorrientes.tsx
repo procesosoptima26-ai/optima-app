@@ -9,7 +9,7 @@ import { abrirCompensacion, abrirRecibo, abrirResumen, armarResumen, desdeMeses,
 import { FormularioAplicar, FormularioPago } from "./FormularioPago";
 import { PadFirma } from "./PadFirma";
 import { FormularioCompensacion } from "./FormularioCompensacion";
-import { FormularioAltaCuenta, FormularioAplicarNC, FormularioDocumento, PanelAnularDocumento, PanelEspera } from "./FormularioDocumento";
+import { FormularioAltaCuenta, FormularioAplicarNC, PanelAnularDocumento, PanelEspera } from "./FormularioDocumento";
 import "../administracion/Administracion.css";
 import "./CuentasCorrientes.css";
 
@@ -185,7 +185,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const [avisoResumen, setAvisoResumen] = useState<string | null>(null);
   const [resumenLink, setResumenLink] = useState<{ url: string; venceEn: string; copiado: boolean } | null>(null);
   const [formulario, setFormulario] = useState<
-    | { tipo: "nuevo"; sentido: "cobro" | "pago" } | { tipo: "aplicar"; mov: MovimientoCC } | { tipo: "documento" }
+    | { tipo: "nuevo"; sentido: "cobro" | "pago" } | { tipo: "aplicar"; mov: MovimientoCC }
     | { tipo: "aplicarNC"; mov: MovimientoCC } | { tipo: "compensar" } | { tipo: "espera"; mov: MovimientoCC } | { tipo: "anularDoc"; mov: MovimientoCC }
     | null>(null);
   const [avisoDoc, setAvisoDoc] = useState<string | null>(null);
@@ -222,7 +222,14 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
     if (!ventana) { setAvisoPago("El navegador bloqueó la ventana. Permití ventanas emergentes para este sitio."); return; }
     try {
       const f = await obtenerFotoComprobante(m.id);
-      if (!/^image\/(jpeg|png|webp)$/.test(f.mime) || !/^[A-Za-z0-9+/]+=*$/.test(f.imagen)) throw new Error("La foto no es válida.");
+      if (!/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.mime) || !/^[A-Za-z0-9+/]+=*$/.test(f.imagen)) throw new Error("El archivo no es válido.");
+      if (f.mime === "application/pdf") {
+        const bytes = Uint8Array.from(atob(f.imagen), (ch) => ch.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        ventana.location.href = url;
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        return;
+      }
       ventana.document.title = etiquetaDe.get(m.id) ?? "Comprobante";
       ventana.document.body.style.margin = "0";
       const img = ventana.document.createElement("img");
@@ -341,9 +348,6 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
             {ficha.permisos.puedeCargar && ficha.cuenta.rol === "proveedor" && (
               <button className="adm-soft-button" type="button" onClick={() => { setGuardado(null); setFormulario({ tipo: "nuevo", sentido: "pago" }); }}>Registrar pago</button>
             )}
-            {ficha.permisos.puedeCargar && (
-              <button className="adm-soft-button" type="button" onClick={() => abrir({ tipo: "documento" })}>Cargar comprobante</button>
-            )}
             {ficha.permisos.puedeCargar && ficha.contraparte && (
               <button className="adm-soft-button" type="button" onClick={() => abrir({ tipo: "compensar" })}>Compensar</button>
             )}
@@ -400,7 +404,6 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
         <FormularioAplicar ficha={ficha} pago={{ id: formulario.mov.id, tipo: formulario.mov.tipo, numero: formulario.mov.numero,
           pendiente: formulario.mov.pendiente, importado: formulario.mov.importado }} onListo={listo} onCancelar={() => setFormulario(null)} />
       )}
-      {formulario?.tipo === "documento" && <FormularioDocumento ficha={ficha} onListo={listoDoc} onCancelar={() => setFormulario(null)} />}
       {formulario?.tipo === "aplicarNC" && <FormularioAplicarNC ficha={ficha} nc={formulario.mov} onListo={listoDoc} onCancelar={() => setFormulario(null)} />}
       {formulario?.tipo === "espera" && (
         <PanelEspera mov={formulario.mov} etiqueta={etiquetaDe.get(formulario.mov.id) ?? "El comprobante"} onListo={listoDoc} onCancelar={() => setFormulario(null)} />
@@ -597,7 +600,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                       )}
                       {m.clase === "documento" && m.conFoto && (
                         <div className="cc-obs-acciones cc-acciones-pago">
-                          <button type="button" className="cc-link" onClick={() => void verFoto(m)}>📷 Ver foto</button>
+                          <button type="button" className="cc-link" onClick={() => void verFoto(m)}>📎 Ver comprobante</button>
                         </div>
                       )}
                       {m.clase === "documento" && (ficha.permisos.puedeCargar || ficha.permisos.puedeAnular) && m.tipo !== "saldo_inicial" && (

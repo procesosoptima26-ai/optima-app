@@ -1,13 +1,16 @@
-/** OPTIMA · Cuentas Corrientes — leer un comprobante desde una FOTO (IA + QR de ARCA).
+/** OPTIMA · Administración → Documentos — leer un comprobante desde una FOTO o un PDF (IA + QR de ARCA).
  * POST /api/cuentas-corrientes?vista=cc-documento-lectura   (permiso CARGAR)
- *   { cuenta, imagen (base64), mime, qrTexto|null }
- *   → { propuesta, avisos, lectura }   (NO guarda nada: la persona revisa y confirma en el formulario)
+ *   { archivo (base64 de JPEG/PNG/WEBP/PDF), qrTexto|null }
+ *   → { estado, tercero, propuesta, avisos, mime, lectura }   (NO guarda nada: la persona revisa y confirma)
  * Orden de confianza:
- *   1) QR de ARCA (exacto): CUIT del emisor, punto de venta, número, tipo, fecha e importe total.
- *   2) IA (Gemini): desglose de impuestos, vencimiento, categoría y lo que el QR no trae.
- *   3) OPTIMA controla que el desglose sume el total y que el CUIT coincida con la cuenta; si no, avisa.
+ *   1) QR de ARCA (exacto): CUIT del emisor y del receptor, punto de venta, número, tipo, fecha e importe total.
+ *   2) IA (Gemini): desglose de impuestos, vencimiento, categoría, razón social y lo que el QR no trae.
+ *   3) OPTIMA identifica al proveedor o cliente por CUIT (comparando con el CUIT de la empresa), busca su cuenta,
+ *      controla que no esté ya cargado y que el desglose sume el total. Si algo no cierra, avisa.
+ * estado: "lista" (todo cierra), "revisar" (hay avisos), "nueva" (el CUIT no tiene cuenta), "repetida" (ya está cargado).
  * La clave de la IA vive solo en Vercel (OPTIMA_IA_GEMINI_KEY); nunca se muestra ni se registra.
  */
+import { createHash } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import type { ConexionPgNode183, PoolPgNode183 } from "../../core/adaptador-pg-node-12c183.js";
 import { esIdEmpresaEstable } from "../../lib/empresa-estable.js";
@@ -24,7 +27,6 @@ type Autorizado = {
 type Campo = typeof CAMPOS_DESGLOSE[number];
 
 export const MODELO_POR_DEFECTO = "gemini-4-hydrogen";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const esObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 // ---------------------------------------------------------------- pedido a Gemini
@@ -40,6 +42,7 @@ const ESQUEMA = {
     cuit_emisor: { type: ["string", "null"] },
     razon_social_emisor: { type: ["string", "null"] },
     cuit_receptor: { type: ["string", "null"] },
+    razon_social_receptor: { type: ["string", "null"] },
     total: { type: ["number", "null"], description: "En pesos, con decimales" },
     neto_gravado: { type: ["number", "null"] },
     no_gravado_exento: { type: ["number", "null"] },
@@ -56,9 +59,9 @@ const ESQUEMA = {
   required: ["tipo_comprobante", "total", "iva_discriminado"],
 } as const;
 
-export function instrucciones(rol: string, qr: DatosQrArca | null): string {
+export function instrucciones(cuitsEmpresa: readonly string[], qr: DatosQrArca | null): string {
   return [
-    "Sos un asistente contable argentino. Leé la foto de este comprobante y devolvé SOLO el JSON pedido.",
+    "Sos un asistente contable argentino. Leé este comprobante (foto o PDF) y devolvé SOLO el JSON pedido.",
     "Reglas:",
     "- Copiá los datos tal como figuran. Si un dato no se ve o no estás seguro, poné null y explicalo en \"dudas\". Nunca inventes.",
     "- Importes en pesos con decimales (ej. 12100.50), sin separador de miles.",
@@ -66,17 +69,19 @@ export function instrucciones(rol: string, qr: DatosQrArca | null): string {
     "- Si el IVA no está discriminado (facturas B o C, tickets), poné iva_discriminado = false, los IVA en null y el total en no_gravado_exento.",
     "- neto_gravado + no_gravado_exento + todos los IVA + percepciones + otros_impuestos tiene que dar el total.",
     "- categoria_sugerida: bienes_de_cambio si es mercadería para revender; gastos si es un servicio o consumo; activos si es un bien de uso (heladera, computadora, vehículo).",
-    `- El comprobante pertenece a la cuenta de un ${rol === "cliente" ? "CLIENTE (lo emitimos nosotros)" : rol === "proveedor" ? "PROVEEDOR (lo emitió el proveedor)" : "tercero vinculado"}.`,
+    cuitsEmpresa.length ? `- Nuestra empresa es CUIT ${cuitsEmpresa.join(" / ")}. Si figura como receptor, el comprobante lo emitió un proveedor; si figura como emisor, lo emitimos nosotros a un cliente.` : "",
+    "- razon_social_emisor y cuit_emisor son de quien EMITE el comprobante; cuit_receptor y razon_social_receptor, de quien lo recibe.",
     qr ? `- El código QR del comprobante ya fue leído y dice: CUIT emisor ${qr.cuitEmisor}, punto de venta ${qr.puntoVenta}, número ${qr.numero}, fecha ${qr.fecha}, total ${(qr.importe / 100).toFixed(2)} ${qr.moneda}. Usalo como referencia.` : "",
   ].filter(Boolean).join("\n");
 }
 
-export function armarPedidoGemini(modelo: string, imagenB64: string, mime: string, rol: string, qr: DatosQrArca | null) {
+export function armarPedidoGemini(modelo: string, archivoB64: string, mime: string, cuitsEmpresa: readonly string[], qr: DatosQrArca | null) {
   return {
     model: modelo,
     input: [
-      { type: "text", text: instrucciones(rol, qr) },
-      { type: "image", data: imagenB64, mime_type: mime },
+      { type: "text", text: instrucciones(cuitsEmpresa, qr) },
+      // Los PDF van como "document"; las fotos, como "image".
+      { type: mime === "application/pdf" ? "document" : "image", data: archivoB64, mime_type: mime },
     ],
     response_format: { type: "text", mime_type: "application/json", schema: ESQUEMA },
   };
@@ -205,8 +210,8 @@ export type DependenciasLectura = Readonly<{
   llamar?: typeof fetch;
 }>;
 
-export async function preguntarAGemini(deps: Pick<DependenciasLectura, "clave" | "modelo" | "llamar">, imagenB64: string, mime: string,
-  rol: string, qr: DatosQrArca | null): Promise<Record<string, unknown> | null> {
+export async function preguntarAGemini(deps: Pick<DependenciasLectura, "clave" | "modelo" | "llamar">, archivoB64: string, mime: string,
+  cuitsEmpresa: readonly string[], qr: DatosQrArca | null): Promise<Record<string, unknown> | null> {
   const clave = deps.clave();
   if (!clave) throw new Respuesta(503, "La lectura con IA todavía no está configurada en este entorno.");
   const control = new AbortController();
@@ -215,11 +220,11 @@ export async function preguntarAGemini(deps: Pick<DependenciasLectura, "clave" |
     const r = await (deps.llamar ?? fetch)("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": clave, "Api-Revision": "2026-05-20" },
-      body: JSON.stringify(armarPedidoGemini(deps.modelo(), imagenB64, mime, rol, qr)),
+      body: JSON.stringify(armarPedidoGemini(deps.modelo(), archivoB64, mime, cuitsEmpresa, qr)),
       signal: control.signal,
     });
     if (!r.ok) {
-      console.error("Gemini respondió", r.status);   // nunca se registra la clave ni la imagen
+      console.error("Gemini respondió", r.status);   // nunca se registra la clave ni el archivo
       if (r.status === 401 || r.status === 403) throw new Respuesta(503, "La clave de la IA no es válida o no tiene permiso. Revisala en Vercel.");
       if (r.status === 429) throw new Respuesta(503, "La IA está con mucha demanda o se terminó el saldo. Probá en un rato.");
       return null;
@@ -235,6 +240,56 @@ export async function preguntarAGemini(deps: Pick<DependenciasLectura, "clave" |
   }
 }
 
+// ---------------------------------------------------------------- de quién es el comprobante
+export type Identificacion = {
+  lado: "emitida" | "recibida" | null;   // emitida = la hicimos nosotros (venta); recibida = nos la hicieron (compra)
+  cuit: string | null;                   // CUIT del otro (proveedor o cliente)
+  nombre: string | null;                 // razón social leída del comprobante
+  aviso: string | null;
+};
+
+/** Con el CUIT de la empresa se sabe si el comprobante es de compra o de venta y quién es el otro. */
+export function identificar(cuitsEmpresa: readonly string[], qr: DatosQrArca | null, ia: Record<string, unknown> | null): Identificacion {
+  const emisor = qr?.cuitEmisor ?? (ia ? soloDigitos(ia.cuit_emisor) : "");
+  const receptor = (qr?.docReceptor && /^\d{11}$/.test(qr.docReceptor) ? qr.docReceptor : "") || (ia ? soloDigitos(ia.cuit_receptor) : "");
+  const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().replace(/\s+/g, " ").slice(0, 120) : null);
+  const valido = (c: string) => (/^\d{11}$/.test(c) && cuitValido(c) ? c : null);
+  const esNuestro = (c: string) => cuitsEmpresa.includes(c);
+  if (emisor && esNuestro(emisor)) {
+    return { lado: "emitida", cuit: valido(receptor), nombre: ia ? texto(ia.razon_social_receptor) : null,
+      aviso: valido(receptor) ? null : "Es un comprobante emitido por la empresa, pero no se pudo leer el CUIT del cliente." };
+  }
+  if (receptor && esNuestro(receptor)) {
+    return { lado: "recibida", cuit: valido(emisor), nombre: ia ? texto(ia.razon_social_emisor) : null,
+      aviso: valido(emisor) ? null : "No se pudo leer un CUIT válido del proveedor." };
+  }
+  // No figura nuestro CUIT: se toma como compra (lo más común) y se avisa.
+  const aviso = !cuitsEmpresa.length ? "Falta cargar el CUIT de la empresa: no se puede controlar a nombre de quién está el comprobante."
+    : receptor ? `El comprobante está a nombre del CUIT ${receptor}, no de la empresa (${cuitsEmpresa.join(" / ")}). ¿Es de otra empresa?`
+    : "No se pudo leer a nombre de quién está el comprobante: revisá que sea de la empresa.";
+  return { lado: "recibida", cuit: valido(emisor), nombre: ia ? texto(ia.razon_social_emisor) : null, aviso };
+}
+
+export type CuentaEncontrada = { id: string; nombre: string; rol: string };
+/** Entre las cuentas del tercero, la que corresponde: proveedor para compras, cliente para ventas; si no, vinculada. */
+export function elegirCuenta(lado: "emitida" | "recibida" | null, cuentas: readonly CuentaEncontrada[]): CuentaEncontrada | null {
+  const preferido = lado === "emitida" ? "cliente" : "proveedor";
+  return cuentas.find((c) => c.rol === preferido) ?? cuentas.find((c) => c.rol === "vinculada") ?? null;
+}
+
+export type EstadoLectura = "lista" | "revisar" | "nueva" | "repetida";
+/** "lista" solo si TODO cierra: QR leído, cuenta encontrada, datos completos, desglose exacto y ningún aviso. */
+export function estadoDeLectura(p: Propuesta, avisos: readonly string[], cuenta: CuentaEncontrada | null, repetida: boolean,
+  qr: DatosQrArca | null): EstadoLectura {
+  if (repetida) return "repetida";
+  if (!cuenta) return "nueva";
+  const suma = Object.values(p.desglose).reduce((s, n) => s + (n ?? 0), 0);
+  const completa = !!(p.tipo && p.numero && p.fecha && p.importe) && (!p.tipo.startsWith("factura") || suma === p.importe);
+  return qr && completa && avisos.length === 0 ? "lista" : "revisar";
+}
+
+const hoyArgentina = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+
 export async function manejarLecturaDocumento(req: VercelRequest, res: VercelResponse, deps: DependenciasLectura) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Método no permitido" });
@@ -246,39 +301,70 @@ export async function manejarLecturaDocumento(req: VercelRequest, res: VercelRes
   const empresa = autorizado.contexto.empresa.idEstable;
   if (!esIdEmpresaEstable(empresa)) return res.status(403).json({ ok: false, error: "La empresa no tiene identificador estable" });
   const b = req.body;
-  if (!esObjeto(b) || Object.keys(b).some((k) => !["cuenta", "imagen", "qrTexto"].includes(k)) || typeof b.cuenta !== "string" || !UUID.test(b.cuenta)) {
+  if (!esObjeto(b) || Object.keys(b).some((k) => !["archivo", "qrTexto"].includes(k)) || (b.qrTexto != null && typeof b.qrTexto !== "string")) {
     return res.status(400).json({ ok: false, error: "Datos inválidos" });
   }
-  const imagen = leerImagen(b.imagen);
-  if (!imagen) return res.status(400).json({ ok: false, error: "La foto no es válida (JPEG, PNG o WEBP de hasta 2 MB)." });
-  const qr = typeof b.qrTexto === "string" ? leerQrArca(b.qrTexto) : null;
+  const archivo = leerImagen(b.archivo);
+  if (!archivo) return res.status(400).json({ ok: false, error: "El archivo no es válido (foto JPEG, PNG o WEBP, o PDF, de hasta 2 MB)." });
+  const qr = typeof b.qrTexto === "string" && b.qrTexto.length <= 2000 ? leerQrArca(b.qrTexto) : null;
   if (!deps.pool.configurado()) return res.status(503).json({ ok: false, error: "Cuentas Corrientes no está disponible en este entorno." });
-  let c: ConexionPgNode183 | undefined;
-  let cuenta: Record<string, unknown> | undefined;
+
+  const enLectura = async <T>(f: (c: ConexionPgNode183) => Promise<T>): Promise<T> => {
+    let c: ConexionPgNode183 | undefined;
+    try {
+      c = await deps.pool.connect();
+      await c.query("BEGIN READ ONLY");
+      await c.query("SELECT set_config('optima.empresa_id', $1, true)", [empresa]);
+      const r = await f(c);
+      await c.query("COMMIT");
+      return r;
+    } catch (error) {
+      if (c) { try { await c.query("ROLLBACK"); } catch { /* se descarta */ } }
+      throw error;
+    } finally {
+      c?.release();
+    }
+  };
+
   try {
-    c = await deps.pool.connect();
-    await c.query("BEGIN READ ONLY");
-    await c.query("SELECT set_config('optima.empresa_id', $1, true)", [empresa]);
-    cuenta = (await c.query(`SELECT c.rol, t.cuit FROM optima_operativo.cc_cuentas c JOIN optima_operativo.cc_terceros t ON t.id = c.tercero_id
-      WHERE c.id = $1 AND c.activa`, [b.cuenta])).rows[0];
-    await c.query("COMMIT");
-  } catch (error) {
-    if (c) { try { await c.query("ROLLBACK"); } catch { /* se descarta */ } }
-    console.error("Error al leer la cuenta para la foto:", error instanceof Error ? error.message : error);
-    return res.status(500).json({ ok: false, error: "No se pudo leer la cuenta." });
-  } finally {
-    c?.release();
-  }
-  if (!cuenta) return res.status(404).json({ ok: false, error: "No se encontró la cuenta" });
-  const rol = String(cuenta.rol);
-  try {
-    const ia = await preguntarAGemini(deps, imagen.bytes.toString("base64"), imagen.mime, rol, qr);
-    const { propuesta, avisos } = armarPropuesta(rol, cuenta.cuit == null ? null : String(cuenta.cuit), qr, ia);
-    return res.status(200).json({ ok: true, propuesta, avisos, mime: imagen.mime,
+    // 1) CUIT de la empresa (sin conexión abierta mientras responde la IA).
+    const cuitsEmpresa = await enLectura(async (c) =>
+      (await c.query("SELECT cuit FROM optima_operativo.cc_empresa_cuits ORDER BY cuit")).rows.map((r) => String(r.cuit)));
+    // 2) IA
+    const ia = await preguntarAGemini(deps, archivo.bytes.toString("base64"), archivo.mime, cuitsEmpresa, qr);
+    // 3) De quién es y qué cuenta le corresponde
+    const ident = identificar(cuitsEmpresa, qr, ia);
+    const sha = createHash("sha256").update(archivo.bytes).digest("hex");
+    const datos = await enLectura(async (c) => {
+      const cuentas = ident.cuit ? (await c.query(`SELECT c.id, t.nombre, c.rol FROM optima_operativo.cc_cuentas c
+          JOIN optima_operativo.cc_terceros t ON t.id = c.tercero_id
+        WHERE t.cuit = $1 AND c.activa AND c.rol <> 'socio' ORDER BY c.creado_en`, [ident.cuit])).rows
+        .map((r) => ({ id: String(r.id), nombre: String(r.nombre), rol: String(r.rol) })) : [];
+      const mismoArchivo = (await c.query(`SELECT 1 FROM optima_operativo.cc_documento_imagenes i
+          JOIN optima_operativo.cc_documentos d ON d.id = i.documento_id
+        WHERE i.sha256 = $1 AND d.estado <> 'anulado' LIMIT 1`, [sha])).rows.length > 0;
+      return { cuentas, mismoArchivo };
+    });
+    const cuenta = elegirCuenta(ident.lado, datos.cuentas);
+    const rol = cuenta?.rol ?? (ident.lado === "emitida" ? "cliente" : "proveedor");
+    const { propuesta, avisos } = armarPropuesta(rol, ident.cuit, qr, ia);
+    if (ident.aviso) avisos.unshift(ident.aviso);
+    if (propuesta.fecha && propuesta.fecha > hoyArgentina()) avisos.push("La fecha leída es posterior a hoy: revisala.");
+    // 4) ¿Ya está cargado? Mismo archivo, o mismo tipo y número en la misma cuenta.
+    let repetida = datos.mismoArchivo;
+    if (!repetida && cuenta && propuesta.tipo && propuesta.numero) {
+      repetida = await enLectura(async (c) => (await c.query(`SELECT 1 FROM optima_operativo.cc_documentos
+        WHERE cuenta_id = $1 AND tipo = $2 AND numero = $3 AND estado <> 'anulado' LIMIT 1`,
+      [cuenta.id, propuesta.tipo, propuesta.numero])).rows.length > 0);
+    }
+    if (repetida) avisos.unshift("Este comprobante ya está cargado.");
+    const estado = estadoDeLectura(propuesta, avisos, cuenta, repetida, qr);
+    return res.status(200).json({ ok: true, estado, propuesta, avisos, mime: archivo.mime,
+      tercero: { cuit: ident.cuit, nombre: cuenta?.nombre ?? ident.nombre, rol, lado: ident.lado, cuenta },
       lectura: { modelo: deps.modelo(), qr, ia, leidoEn: new Date().toISOString() } });
   } catch (error) {
     if (error instanceof Respuesta) return res.status(error.estado).json({ ok: false, error: error.message });
-    console.error("Error en la lectura por foto:", error instanceof Error ? error.message : error);
-    return res.status(500).json({ ok: false, error: "No se pudo leer la foto. Podés cargarla a mano." });
+    console.error("Error en la lectura del comprobante:", error instanceof Error ? error.message : error);
+    return res.status(500).json({ ok: false, error: "No se pudo leer el comprobante. Podés cargarlo a mano." });
   }
 }

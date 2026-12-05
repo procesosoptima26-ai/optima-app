@@ -123,3 +123,8 @@
 .cc-foto-miniatura { height: 64px; border-radius: 8px; border: 1px solid var(--optima-border); }
 .cc-deshabilitado { opacity: .6; pointer-events: none; }
 .cc-aviso-revisar ul { margin: 6px 0 0 18px; padding: 0; }
+.cc-bandeja-avisos { margin: 6px 0 0 16px; padding: 0; color: #92400e; font-size: 12px; }
+.cc-tabla tr.cc-bandeja-lista td:first-child { border-left: 4px solid #16a34a; }
+.cc-tabla tr.cc-bandeja-revisar td:first-child, .cc-tabla tr.cc-bandeja-nueva td:first-child { border-left: 4px solid #f59e0b; }
+.cc-tabla tr.cc-bandeja-repetida td:first-child, .cc-tabla tr.cc-bandeja-error td:first-child { border-left: 4px solid #dc2626; }
+.cc-tabla tr.cc-bandeja-guardada { opacity: .65; }

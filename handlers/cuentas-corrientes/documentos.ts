@@ -157,7 +157,7 @@ export function leerPedidoDocumento(cuerpo: unknown): PedidoDocumento | string |
     let foto: { bytes: Buffer; mime: MimeImagen; lectura: Record<string, unknown> | null } | null = null;
     if (c.foto != null) {
       const img = leerImagen(c.foto);
-      if (!img) return "La foto no es válida (JPEG, PNG o WEBP de hasta 2 MB).";
+      if (!img) return "La foto o el PDF no es válido (JPEG, PNG, WEBP o PDF de hasta 2 MB).";
       let lectura: Record<string, unknown> | null = null;
       if (c.lecturaIa != null) {
         if (typeof c.lecturaIa !== "object" || Array.isArray(c.lecturaIa) || JSON.stringify(c.lecturaIa).length > 19_000) return null;

@@ -1,10 +1,9 @@
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useMemo, useState } from "react";
 import {
-  aCentavos, altaCuenta, leerFotoComprobante, type PropuestaFoto, anularDocumento, aplicarNotaCredito, aTextoPesos, cambiarEspera, cargarDocumento, dinero, fechaCorta,
+  aCentavos, altaCuenta, type PropuestaFoto, anularDocumento, aplicarNotaCredito, aTextoPesos, cambiarEspera, cargarDocumento, dinero, fechaCorta,
   ROLES_CC, TIPOS_CC, type FichaCC, type MovimientoCC,
 } from "./cuentas-corrientes.api";
 import { hoyISO } from "./resumen-cuenta";
-import { leerQrDeFoto, prepararFoto } from "./foto-comprobante";
 import { armarAplicaciones, documentosAplicables, proponer } from "./pagos-logica";
 import { EditorAplicaciones } from "./FormularioPago";
 import {
@@ -18,26 +17,45 @@ const RECIBIDOS = ["factura_recibida", "remito_recibido", "comprobante_recibido"
 /** Las notas de crédito cancelan comprobantes del lado contrario, igual que un cobro (emitida) o un pago (recibida). */
 const sentidoDeNC = (efecto: number) => (efecto === -1 ? "cobro" : "pago");
 
+/** Lo que ya se leyó de una foto o PDF (en Administración → Documentos), para completar el formulario. */
+export type DatosLeidos = { archivo: string; mime: string; lectura: Record<string, unknown>; avisos: string[]; propuesta: PropuestaFoto };
+
+/** Pasa la propuesta de la lectura a los textos del formulario. */
+function inicialDesde(p: PropuestaFoto | undefined, tipos: readonly string[], rol: Rol) {
+  const d: Partial<Record<CampoDesglose, string>> = {};
+  if (p) for (const [k, v] of Object.entries(p.desglose)) if (v) d[k as CampoDesglose] = aTextoPesos(v);
+  return {
+    tipo: p?.tipo && tipos.includes(p.tipo) ? p.tipo : tipos[0] ?? "",
+    lado: (p?.lado && !ladoPorRol(rol) ? p.lado : "") as "emitida" | "recibida" | "",
+    numero: p?.numero ?? "",
+    fecha: p?.fecha && p.fecha <= hoyISO() ? p.fecha : hoyISO(),
+    vencimiento: p?.vencimiento ?? "",
+    importe: p?.importe ? aTextoPesos(p.importe) : "",
+    desglose: d,
+    categoria: p?.categoria ?? "",
+  };
+}
+
 /** Cargar un comprobante: factura, remito, nota de crédito/débito, préstamo o gasto por cuenta. */
-export function FormularioDocumento({ ficha, onListo, onCancelar }: {
-  ficha: FichaCC; onListo: (texto: string) => void; onCancelar: () => void;
+export function FormularioDocumento({ ficha, leido, onListo, onCancelar }: {
+  ficha: FichaCC; leido?: DatosLeidos; onListo: (texto: string) => void; onCancelar: () => void;
 }) {
   const rol = ficha.cuenta.rol as Rol;
   const tipos = TIPOS_POR_ROL[rol] ?? [];
   const sucursales = ficha.sucursales ?? [];
-  const [tipo, setTipo] = useState(tipos[0] ?? "");
-  const [ladoElegido, setLadoElegido] = useState<"emitida" | "recibida" | "">("");
-  const [numero, setNumero] = useState("");
-  const [fecha, setFecha] = useState(hoyISO());
+  const [ini] = useState(() => inicialDesde(leido?.propuesta, tipos, rol));
+  const [tipo, setTipo] = useState(ini.tipo);
+  const [ladoElegido, setLadoElegido] = useState<"emitida" | "recibida" | "">(ini.lado);
+  const [numero, setNumero] = useState(ini.numero);
+  const [fecha, setFecha] = useState(ini.fecha);
   const [sucursal, setSucursal] = useState("");
-  const [importeTexto, setImporteTexto] = useState("");
-  const [desglose, setDesglose] = useState<Partial<Record<CampoDesglose, string>>>({});
-  const [categoria, setCategoria] = useState("");
-  const [vencimiento, setVencimiento] = useState("");
-  const [foto, setFoto] = useState<string | null>(null);
-  const [lectura, setLectura] = useState<Record<string, unknown> | null>(null);
-  const [leyendo, setLeyendo] = useState(false);
-  const [avisosFoto, setAvisosFoto] = useState<string[]>([]);
+  const [importeTexto, setImporteTexto] = useState(ini.importe);
+  const [desglose, setDesglose] = useState<Partial<Record<CampoDesglose, string>>>(ini.desglose);
+  const [categoria, setCategoria] = useState(ini.categoria);
+  const [vencimiento, setVencimiento] = useState(ini.vencimiento);
+  const foto = leido?.archivo ?? null;
+  const lectura = leido?.lectura ?? null;
+  const avisosFoto = leido?.avisos ?? [];
   const [observacion, setObservacion] = useState("");
   const [aplicaciones, setAplicaciones] = useState<Record<string, string>>({});
   const [revisando, setRevisando] = useState(false);
@@ -56,39 +74,6 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
     setTipo(t); setAplicaciones({}); setError(null);
     if (!LLEVA_NUMERO_FISCAL(t)) setDesglose({});
     if (!RECIBIDOS.includes(t)) setCategoria("");
-  }
-
-  /** Pone en el formulario lo que propuso la lectura (QR + IA). La persona revisa todo antes de guardar. */
-  function aplicarPropuesta(p: PropuestaFoto) {
-    if (p.tipo && tipos.includes(p.tipo)) { setTipo(p.tipo); setAplicaciones({}); }
-    if (p.lado && !ladoPorRol(rol)) setLadoElegido(p.lado);
-    if (p.numero) setNumero(p.numero);
-    if (p.fecha && p.fecha <= hoyISO()) setFecha(p.fecha);
-    if (p.vencimiento) setVencimiento(p.vencimiento);
-    if (p.importe) setImporteTexto(aTextoPesos(p.importe));
-    const d: Partial<Record<CampoDesglose, string>> = {};
-    for (const [k, v] of Object.entries(p.desglose)) if (v) d[k as CampoDesglose] = aTextoPesos(v);
-    setDesglose(d);
-    if (p.categoria) setCategoria(p.categoria);
-  }
-  async function elegirFoto(e: ChangeEvent<HTMLInputElement>) {
-    const archivo = e.target.files?.[0];
-    e.target.value = "";
-    if (!archivo) return;
-    setLeyendo(true); setError(null); setAvisosFoto([]);
-    let b64: string;
-    try { b64 = await prepararFoto(archivo); }
-    catch (err) { setLeyendo(false); setError(mensaje(err, "No se pudo abrir la foto.")); return; }
-    setFoto(b64); setLectura(null);
-    try {
-      const qr = await leerQrDeFoto(archivo);
-      const r = await leerFotoComprobante(ficha.cuenta.id, b64, qr);
-      aplicarPropuesta(r.propuesta);
-      setLectura(r.lectura);
-      setAvisosFoto(r.avisos);
-    } catch (err) {
-      setAvisosFoto([`${mensaje(err, "No se pudo leer la foto.")} Completá los datos a mano; la foto se guarda igual con el comprobante.`]);
-    } finally { setLeyendo(false); }
   }
 
   /** Arma el pedido; devuelve un mensaje si falta algo. */
@@ -141,21 +126,18 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
       <p className="adm-card-kicker">CARGAR COMPROBANTE</p>
       {!revisando ? (
         <>
-          <div className="cc-foto-carga">
-            <label className={leyendo ? "adm-soft-button cc-deshabilitado" : "adm-soft-button"}>
-              {leyendo ? "Leyendo la foto…" : foto ? "Cambiar foto" : "📷 Cargar con foto"}
-              <input type="file" accept="image/*" capture="environment" hidden disabled={leyendo} onChange={(e) => void elegirFoto(e)} />
-            </label>
-            {foto && <img className="cc-foto-miniatura" src={`data:image/jpeg;base64,${foto}`} alt="Foto del comprobante" />}
-            {foto && !leyendo && <button type="button" className="cc-link" onClick={() => { setFoto(null); setLectura(null); setAvisosFoto([]); }}>Quitar foto</button>}
-            {!foto && !leyendo && <span className="cc-ayuda">Sacale una foto a la factura: OPTIMA lee el QR y la IA completa el formulario. Vos revisás antes de guardar.</span>}
-          </div>
+          {leido && (
+            <div className="cc-foto-carga">
+              {leido.mime === "application/pdf" ? <span className="cc-ayuda">📄 PDF adjunto</span>
+                : <img className="cc-foto-miniatura" src={`data:${leido.mime};base64,${leido.archivo}`} alt="Foto del comprobante" />}
+              <span className="cc-ayuda">Datos completados desde {leido.mime === "application/pdf" ? "el PDF" : "la foto"}. Revisalos antes de guardar.</span>
+            </div>
+          )}
           {avisosFoto.length > 0 && (
             <div className="cc-aviso-revisar"><strong>Revisá antes de guardar:</strong>
               <ul>{avisosFoto.map((a, i) => <li key={i}>{a}</li>)}</ul>
             </div>
           )}
-          {foto && !leyendo && avisosFoto.length === 0 && <p className="cc-ayuda">Datos completados desde la foto. Revisalos antes de guardar.</p>}
           <div className="cc-form-fila">
             <label>Tipo
               <select value={tipo} onChange={(e) => cambiarTipo(e.target.value)}>
@@ -239,7 +221,7 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
           )}
           {tipo === "nota_credito" && <p>Aplicado a comprobantes {dinero(aplicadoNC)} · queda disponible {dinero(importe - aplicadoNC)}</p>}
           <p>Después de guardarlo, {leyendaEfecto}.</p>
-          {foto && <p className="cc-ayuda">La foto se guarda junto con el comprobante.</p>}
+          {foto && <p className="cc-ayuda">{leido?.mime === "application/pdf" ? "El PDF" : "La foto"} se guarda junto con el comprobante.</p>}
           <p className="cc-ayuda">Al confirmar ya no se puede modificar: solo anular con motivo.</p>
           <div className="cc-obs-botones">
             <button type="button" className="adm-soft-button" onClick={confirmar} disabled={guardando}>{guardando ? "Guardando…" : "Confirmar y guardar"}</button>

@@ -6,7 +6,7 @@ export type CuentaCC = {
   aRevisar: MotivoRevision;
 };
 export type MotivoRevision = "pago_sin_factura" | "cobro_sin_factura" | null;
-export type PermisosCC = { verSocios: boolean; puedeExportar: boolean };
+export type PermisosCC = { verSocios: boolean; puedeExportar: boolean; puedeCargar?: boolean };
 export type ListaCC = {
   cuentas: CuentaCC[];
   totales: { teDeben: number; debes: number; aRevisar: number; cuentasARevisar: number };
@@ -19,7 +19,13 @@ export type MovimientoCC = {
   sucursal: string | null; observacion: string | null; enEspera: boolean; motivoEspera: string | null;
   importado: boolean; medios: string | null; aplicado: number; pendiente: number;
   aplicaciones: Array<{ id: string; importe: number }>;
+  observaciones: ObservacionCC[];
 };
+export type ObservacionCC = {
+  id: string; movimiento: string; clase: "documento" | "pago"; texto: string; visibleCliente: boolean;
+  version: number; creadoPor: string; creadoEn: string; modificadoPor: string | null; modificadoEn: string | null;
+};
+export const LARGO_MAXIMO_OBSERVACION = 1000;
 export type FichaCC = {
   cuenta: { id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean };
   saldo: number; aRevisar: MotivoRevision; movimientos: MovimientoCC[]; permisos: PermisosCC;
@@ -45,6 +51,26 @@ async function pedir<T>(url: string): Promise<T> {
   }
   return data;
 }
+
+async function enviar<T>(url: string, cuerpo: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo),
+  });
+  let data: (T & { ok?: boolean; error?: string; codigo?: string }) | null = null;
+  try { data = await r.json(); } catch { /* respuesta no JSON */ }
+  if (!r.ok || !data || data.ok === false) {
+    throw new ErrorCC(data?.error || "No se pudo guardar.", data?.codigo ?? null, r.status);
+  }
+  return data;
+}
+const URL_OBS = "/api/cuentas-corrientes?vista=cc-observacion";
+export const crearObservacion = (cuenta: string, clase: "documento" | "pago", movimiento: string, texto: string, visibleCliente: boolean) =>
+  enviar<{ observacion: ObservacionCC }>(URL_OBS, { accion: "crear", cuenta, movimiento: { clase, id: movimiento }, texto, visibleCliente });
+export const editarObservacion = (o: ObservacionCC, texto: string, visibleCliente: boolean) =>
+  enviar<{ observacion: ObservacionCC }>(URL_OBS, { accion: "editar", observacion: o.id, version: o.version, texto, visibleCliente });
+export const eliminarObservacion = (o: ObservacionCC) =>
+  enviar<{ observacion: ObservacionCC }>(URL_OBS, { accion: "eliminar", observacion: o.id, version: o.version });
 
 export const obtenerCuentasCC = () => pedir<ListaCC>("/api/cuentas-corrientes?vista=cc-cuentas");
 export const obtenerFichaCC = (id: string) =>

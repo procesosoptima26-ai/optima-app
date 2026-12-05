@@ -5,6 +5,8 @@ import { enlaceProveedorAirtable, leerFichasProveedores } from "../../lib/compra
 import { armarListaPorCompletar } from "../../lib/proveedores-por-completar.js";
 import { manejarCuentasCorrientes } from "../../handlers/cuentas-corrientes/consulta.js";
 import { crearPoolLecturaCC } from "../../lib/pool-lectura-cuentas-corrientes.js";
+import { manejarObservacion } from "../../handlers/cuentas-corrientes/observaciones.js";
+import { crearPoolEscrituraCC } from "../../lib/pool-escritura-cuentas-corrientes.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -243,6 +245,8 @@ async function listarTerceros(rol: RolTercero | undefined, empresaAdminId: strin
 
 // Pool de SOLO LECTURA de cuentas corrientes (se conecta recién en la primera consulta).
 const poolCuentasCorrientes = crearPoolLecturaCC();
+// Pool de ESCRITURA de cuentas corrientes (rol propio; solo observaciones por ahora).
+const poolEscrituraCuentasCorrientes = crearPoolEscrituraCC();
 
 export default async function handler(
   req: VercelRequest,
@@ -250,16 +254,20 @@ export default async function handler(
 ) {
   res.setHeader("Cache-Control", "no-store");
   try {
-    if (req.method !== "GET") {
-      return res.status(405).json({
-        ok: false,
-        error: "Método no permitido",
-      });
-    }
-
     // Cuentas Corrientes (módulo propio) comparte esta función para no superar el límite
     // de funciones de Vercel. Tiene su propia autorización: NO usa la de Administración.
+    // Va ANTES del control de método porque las observaciones se guardan con POST.
     if (typeof req.query.vista === "string" && req.query.vista.startsWith("cc-")) {
+      if (req.query.vista === "cc-observacion") {
+        return await manejarObservacion(req, res, {
+          autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.cargar",
+            capacidadComercial: "cuentas_corrientes.observaciones.gestionar",
+          }),
+          pool: poolEscrituraCuentasCorrientes,
+        });
+      }
       return await manejarCuentasCorrientes(req, res, {
         autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {
           modulos: ["CUENTAS_CORRIENTES"],
@@ -267,6 +275,13 @@ export default async function handler(
           capacidadComercial: "cuentas_corrientes.cuentas.consultar",
         }),
         pool: poolCuentasCorrientes,
+      });
+    }
+
+    if (req.method !== "GET") {
+      return res.status(405).json({
+        ok: false,
+        error: "Método no permitido",
       });
     }
 

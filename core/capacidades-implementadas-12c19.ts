@@ -31,4 +31,7 @@ export const CAPACIDADES_OPERATIVAS_12C19: readonly DefinicionCapacidadComercial
   // Cuentas Corrientes, etapa 1 (solo lectura): lista de cuentas, ficha y saldos.
   { id: "cuentas_corrientes.cuentas.consultar", modulo: "CUENTAS_CORRIENTES", submodulo: null,
     permiso: "cuentasCorrientes.ver", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  // Etapa 2 (primera escritura): observaciones por movimiento (agregar, editar, eliminar).
+  { id: "cuentas_corrientes.observaciones.gestionar", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
 ]);

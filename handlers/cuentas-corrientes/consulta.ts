@@ -15,6 +15,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import type { ConexionPgNode183, PoolPgNode183 } from "../../core/adaptador-pg-node-12c183.js";
 import { esIdEmpresaEstable } from "../../lib/empresa-estable.js";
+import { armarObservacion, type ObservacionPublica } from "./observaciones.js";
 
 type Autorizado = { contexto: { permisos: readonly string[]; empresa: { idEstable?: string } } } | null;
 export type DependenciasCC = Readonly<{
@@ -101,6 +102,13 @@ SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total
 FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'confirmado'
 ORDER BY fecha, creado_en, id`;
 
+const SQL_OBSERVACIONES = `
+SELECT o.id, o.documento_id, o.pago_id, o.texto, o.visible_cliente, o.version,
+  o.creado_por, o.creado_en, o.modificado_por, o.modificado_en
+FROM optima_operativo.cc_observaciones o
+WHERE o.cuenta_id = $1 AND o.estado = 'vigente'
+ORDER BY o.creado_en, o.id`;
+
 const SQL_APLICACIONES = `
 SELECT a.documento_id, coalesce(a.pago_id, a.nota_credito_id) AS origen_id,
   round(a.importe * 100)::bigint AS importe
@@ -150,13 +158,20 @@ export type MovimientoFicha = {
   sucursal: string | null; observacion: string | null; enEspera: boolean; motivoEspera: string | null;
   importado: boolean; medios: string | null; aplicado: number; pendiente: number;
   aplicaciones: Array<{ id: string; importe: number }>;
+  observaciones: ObservacionPublica[];
 };
 
 /** Ordena por fecha, calcula el saldo acumulado y enlaza cada aplicación con su contraparte. */
 export function armarMovimientos(
   filas: readonly Record<string, unknown>[], aplicaciones: readonly Record<string, unknown>[],
   esSocio = false,
+  observaciones: readonly Record<string, unknown>[] = [],
 ): MovimientoFicha[] {
+  const obsPorMovimiento = new Map<string, ObservacionPublica[]>();
+  for (const f of observaciones) {
+    const o = armarObservacion(f);
+    (obsPorMovimiento.get(o.movimiento) ?? obsPorMovimiento.set(o.movimiento, []).get(o.movimiento)!).push(o);
+  }
   const porDoc = new Map<string, Array<{ id: string; importe: number }>>();
   const porOrigen = new Map<string, Array<{ id: string; importe: number }>>();
   for (const a of aplicaciones) {
@@ -181,6 +196,7 @@ export function armarMovimientos(
       pendiente: !esSocio && (esDeuda || clase === "pago" || tipo === "nota_credito")
         ? Math.max(importe - aplicado, 0) : 0,
       aplicaciones: (clase === "documento" && tipo !== "nota_credito" ? porDoc.get(id) : porOrigen.get(id)) ?? [],
+      observaciones: obsPorMovimiento.get(id) ?? [],
     };
   });
 }
@@ -220,6 +236,7 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
   }
   const verSocios = autorizado.contexto.permisos.includes("cuentasCorrientes.verSocios");
   const puedeExportar = autorizado.contexto.permisos.includes("cuentasCorrientes.exportar");
+  const puedeCargar = autorizado.contexto.permisos.includes("cuentasCorrientes.cargar");
   const vista = typeof req.query.vista === "string" ? req.query.vista : "";
 
   try {
@@ -227,7 +244,7 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
       const filas = await enTransaccionLectura(deps.pool, empresa,
         async (c) => (await c.query(SQL_CUENTAS, [verSocios, TIPOS_DEUDA])).rows);
       const cuentas = armarCuentas(filas);
-      return res.status(200).json({ ok: true, cuentas, totales: totalizar(cuentas), permisos: { verSocios, puedeExportar } });
+      return res.status(200).json({ ok: true, cuentas, totales: totalizar(cuentas), permisos: { verSocios, puedeExportar, puedeCargar } });
     }
     if (vista === "cc-ficha") {
       const id = typeof req.query.cuenta === "string" ? req.query.cuenta.toLowerCase() : "";
@@ -237,17 +254,18 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
         if (!cuenta) return null;
         const movs = (await c.query(SQL_MOVIMIENTOS, [id])).rows;
         const apls = (await c.query(SQL_APLICACIONES, [id])).rows;
-        return { cuenta, movs, apls };
+        const obs = (await c.query(SQL_OBSERVACIONES, [id])).rows;
+        return { cuenta, movs, apls, obs };
       });
       if (!r) return res.status(404).json({ ok: false, error: "No se encontró la cuenta" });
-      const movimientos = armarMovimientos(r.movs, r.apls, String(r.cuenta.rol) === "socio");
+      const movimientos = armarMovimientos(r.movs, r.apls, String(r.cuenta.rol) === "socio", r.obs);
       return res.status(200).json({
         ok: true,
         cuenta: { id: String(r.cuenta.id), nombre: String(r.cuenta.nombre), cuit: texto(r.cuenta.cuit),
           rol: String(r.cuenta.rol), compensable: r.cuenta.compensable === true },
         aRevisar: motivoRevision(String(r.cuenta.rol), movimientos.length ? movimientos[movimientos.length - 1].saldo : 0),
         saldo: movimientos.length ? movimientos[movimientos.length - 1].saldo : 0,
-        movimientos, permisos: { verSocios, puedeExportar },
+        movimientos, permisos: { verSocios, puedeExportar, puedeCargar },
       });
     }
     return res.status(400).json({ ok: false, error: "Vista no válida" });

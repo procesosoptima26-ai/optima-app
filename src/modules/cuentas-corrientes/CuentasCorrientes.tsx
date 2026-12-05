@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  aCSV, descargar, dinero, ErrorCC, fechaCorta, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
+  aCSV, crearObservacion, descargar, dinero, editarObservacion, eliminarObservacion, ErrorCC, fechaCorta,
+  LARGO_MAXIMO_OBSERVACION, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
+  type MovimientoCC, type ObservacionCC,
   ROLES_CC, TIPOS_CC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
 import "../administracion/Administracion.css";
@@ -152,12 +154,13 @@ function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
   const [ficha, setFicha] = useState<FichaCC | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [soloPendientes, setSoloPendientes] = useState(false);
+  const [recarga, setRecarga] = useState(0);
 
   useEffect(() => {
     let vigente = true;
     obtenerFichaCC(id).then((d) => { if (vigente) setFicha(d); }).catch((e) => { if (vigente) setError(e); });
     return () => { vigente = false; };
-  }, [id]);
+  }, [id, recarga]);
 
   const volver = <button className="adm-soft-button" type="button" onClick={onVolver}>← Volver a cuentas</button>;
   if (error) return <div className="adm-stack">{volver}<Aviso error={error} /></div>;
@@ -241,6 +244,8 @@ function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
                           {m.aplicaciones.map((a) => <span key={a.id}>↳ {etiquetaDe.get(a.id) ?? "otro movimiento"}: {dinero(a.importe)}</span>)}
                         </div>
                       )}
+                      <Observaciones cuentaId={ficha.cuenta.id} movimiento={m}
+                        puedeCargar={ficha.permisos.puedeCargar === true} onCambio={() => setRecarga((n) => n + 1)} />
                     </td>
                     <td className="cc-num">{m.debe ? dinero(m.debe) : ""}</td>
                     <td className="cc-num">{m.haber ? dinero(m.haber) : ""}</td>
@@ -252,6 +257,82 @@ function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+/** Observaciones de un movimiento: se ven siempre; se agregan/editan/eliminan con el permiso CARGAR. */
+function Observaciones({ cuentaId, movimiento, puedeCargar, onCambio }: {
+  cuentaId: string; movimiento: MovimientoCC; puedeCargar: boolean; onCambio: () => void;
+}) {
+  const [editando, setEditando] = useState<ObservacionCC | "nueva" | null>(null);
+  const [texto, setTexto] = useState("");
+  const [visibleCliente, setVisibleCliente] = useState(true);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function abrir(o: ObservacionCC | "nueva") {
+    setEditando(o); setError(null);
+    setTexto(o === "nueva" ? "" : o.texto);
+    setVisibleCliente(o === "nueva" ? true : o.visibleCliente);
+  }
+  async function ejecutar(accion: () => Promise<unknown>) {
+    setGuardando(true); setError(null);
+    try { await accion(); setEditando(null); onCambio(); }
+    catch (e) { setError(e instanceof Error ? e.message : "No se pudo guardar."); }
+    finally { setGuardando(false); }
+  }
+  function guardar() {
+    const limpio = texto.trim();
+    if (!limpio) { setError("Escribí la observación."); return; }
+    void ejecutar(() => editando === "nueva"
+      ? crearObservacion(cuentaId, movimiento.clase, movimiento.id, limpio, visibleCliente)
+      : editarObservacion(editando as ObservacionCC, limpio, visibleCliente));
+  }
+  function eliminar(o: ObservacionCC) {
+    if (!window.confirm("¿Eliminar esta observación? Queda registrada en el historial.")) return;
+    void ejecutar(() => eliminarObservacion(o));
+  }
+
+  if (!movimiento.observaciones.length && !puedeCargar) return null;
+  return (
+    <div className="cc-observaciones">
+      {movimiento.observaciones.map((o) => (
+        <div key={o.id} className="cc-observacion">
+          <span className={o.visibleCliente ? "cc-obs-tipo cc-obs-cliente" : "cc-obs-tipo cc-obs-interna"}>
+            {o.visibleCliente ? "Para el cliente" : "Interna"}
+          </span>
+          <span className="cc-obs-texto">{o.texto}</span>
+          <small className="cc-obs-autor">
+            {o.modificadoPor ? `editada por ${o.modificadoPor}` : o.creadoPor} · {fechaCorta((o.modificadoEn ?? o.creadoEn).slice(0, 10))}
+          </small>
+          {puedeCargar && editando === null && (
+            <span className="cc-obs-acciones">
+              <button type="button" className="cc-link" onClick={() => abrir(o)}>Editar</button>
+              <button type="button" className="cc-link" onClick={() => eliminar(o)} disabled={guardando}>Eliminar</button>
+            </span>
+          )}
+        </div>
+      ))}
+      {puedeCargar && editando === null && (
+        <button type="button" className="cc-link" onClick={() => abrir("nueva")}>+ Agregar observación</button>
+      )}
+      {editando !== null && (
+        <div className="cc-obs-form">
+          <textarea value={texto} maxLength={LARGO_MAXIMO_OBSERVACION} rows={3} disabled={guardando}
+            onChange={(e) => setTexto(e.target.value)} placeholder="Ej.: se descontó mercadería cobrada y no retirada" />
+          <label className="cc-check">
+            <input type="checkbox" checked={visibleCliente} disabled={guardando}
+              onChange={(e) => setVisibleCliente(e.target.checked)} /> La puede ver el cliente (sale en el resumen)
+          </label>
+          <div className="cc-obs-botones">
+            <button type="button" className="adm-soft-button" onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</button>
+            <button type="button" className="cc-link" onClick={() => setEditando(null)} disabled={guardando}>Cancelar</button>
+            <small>{texto.length}/{LARGO_MAXIMO_OBSERVACION}</small>
+          </div>
+        </div>
+      )}
+      {error && <div className="cc-obs-error">{error}</div>}
     </div>
   );
 }

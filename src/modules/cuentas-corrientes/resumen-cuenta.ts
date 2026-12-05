@@ -200,7 +200,9 @@ export function htmlRecibo(p: PagoDetalle, empresa: string, emitido = new Date()
   ${p.firma ? `<div class="firmado"><div>
       <img src="data:image/png;base64,${/^[A-Za-z0-9+/=]+$/.test(p.firma.imagen) ? p.firma.imagen : ""}" alt="Firma">
       <div class="datos"><strong>${e(p.firma.nombre)}</strong>${p.firma.dni ? ` · DNI ${e(p.firma.dni)}` : ""}<br>
-        Firmado electrónicamente el ${e(fechaHoraArgentina(p.firma.tomadaEn))} (hora de Argentina) ante ${e(p.firma.tomadaPor)}</div>
+        ${/^A distancia \(link de (.+)\)$/.test(p.firma.tomadaPor)
+          ? `Firmado electrónicamente a distancia el ${e(fechaHoraArgentina(p.firma.tomadaEn))} (hora de Argentina), con link enviado por ${e(p.firma.tomadaPor.replace(/^A distancia \(link de (.+)\)$/, "$1"))}`
+          : `Firmado electrónicamente el ${e(fechaHoraArgentina(p.firma.tomadaEn))} (hora de Argentina) ante ${e(p.firma.tomadaPor)}`}</div>
       <div class="control">Código de control ${e(p.firma.codigo)}</div>
       ${p.firma.verificada ? "" : `<div class="alerta">ATENCIÓN: la verificación falló. El recibo cambió después de firmado.</div>`}
     </div></div>` : `<div class="firma"><div>Firma y aclaración</div></div>`}

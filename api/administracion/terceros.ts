@@ -9,6 +9,7 @@ import { manejarObservacion } from "../../handlers/cuentas-corrientes/observacio
 import { crearPoolEscrituraCC } from "../../lib/pool-escritura-cuentas-corrientes.js";
 import { manejarPago } from "../../handlers/cuentas-corrientes/pagos.js";
 import { manejarFirma } from "../../handlers/cuentas-corrientes/firmas.js";
+import { manejarFirmaRemota, manejarLinkFirma } from "../../handlers/cuentas-corrientes/firma-remota.js";
 import { manejarDocumento } from "../../handlers/cuentas-corrientes/documentos.js";
 import { manejarCompensacion } from "../../handlers/cuentas-corrientes/compensaciones.js";
 
@@ -306,6 +307,20 @@ export default async function handler(
           }),
           pool: poolEscrituraCuentasCorrientes,
         });
+      }
+      if (req.query.vista === "cc-firma-link") {
+        return await manejarLinkFirma(req, res, {
+          autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.cargar",
+            capacidadComercial: "cuentas_corrientes.pagos.registrar",
+          }),
+          pool: poolEscrituraCuentasCorrientes,
+        });
+      }
+      // PÚBLICO a propósito: la persona que firma no tiene usuario. La protege el código secreto del link.
+      if (req.query.vista === "cc-firma-remota") {
+        return await manejarFirmaRemota(req, res, { pool: poolEscrituraCuentasCorrientes });
       }
       if (req.query.vista === "cc-firma") {
         return await manejarFirma(req, res, {

@@ -3,7 +3,7 @@ import {
   aCSV, crearObservacion, descargar, dinero, editarObservacion, eliminarObservacion, ErrorCC, fechaCorta,
   LARGO_MAXIMO_OBSERVACION, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
   type MovimientoCC, type ObservacionCC, anularPago, numeroComprobante, obtenerPago, type ResultadoPago,
-  ROLES_CC, TIPOS_CC, fechaHoraArgentina, anularCompensacion, numeroCompensacion, obtenerCompensacion, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
+  ROLES_CC, TIPOS_CC, fechaHoraArgentina, crearLinkFirma, urlFirma, anularCompensacion, numeroCompensacion, obtenerCompensacion, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
 import { abrirCompensacion, abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
 import { FormularioAplicar, FormularioPago } from "./FormularioPago";
@@ -186,6 +186,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const [guardado, setGuardado] = useState<ResultadoPago | null>(null);
   const [avisoPago, setAvisoPago] = useState<string | null>(null);
   const [firmando, setFirmando] = useState<{ pagoId: string; etiqueta: string } | null>(null);
+  const [linkFirma, setLinkFirma] = useState<{ etiqueta: string; url: string; venceEn: string; copiado: boolean } | null>(null);
 
   function listo(r: ResultadoPago) {
     setFormulario(null); setGuardado(r); setAvisoDoc(null); setRecarga((n) => n + 1);
@@ -208,6 +209,19 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
       ventana.close();
       setAvisoPago(e instanceof Error ? e.message : "No se pudo armar el recibo.");
     }
+  }
+  async function generarLink(pagoId: string, etiqueta: string) {
+    setAvisoPago(null);
+    try {
+      const r = await crearLinkFirma(pagoId, empresa || "OPTIMA");
+      setLinkFirma({ etiqueta, url: urlFirma(window.location.origin, r.token), venceEn: r.venceEn, copiado: false });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (e) { setAvisoPago(e instanceof Error ? e.message : "No se pudo generar el link."); }
+  }
+  async function copiarLink() {
+    if (!linkFirma) return;
+    try { await navigator.clipboard.writeText(linkFirma.url); setLinkFirma({ ...linkFirma, copiado: true }); }
+    catch { setAvisoPago("No se pudo copiar solo: seleccioná el link y copialo a mano."); }
   }
   async function imprimirCompensacion(id: string) {
     const ventana = window.open("", "_blank");   // se abre en el clic: el navegador no la bloquea
@@ -366,6 +380,12 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                 Firmar ahora
               </button>
             )}
+            {!firmando && (
+              <button type="button" className="adm-soft-button" onClick={() => void generarLink(guardado.pago,
+                `${guardado.sentido === "pago" ? "la orden de pago" : "el recibo"} ${numeroComprobante(guardado.sentido, guardado.numero)}`)}>
+                Link para firmar
+              </button>
+            )}
             <button type="button" className="adm-soft-button" onClick={() => void imprimirRecibo(guardado.pago)}>
               PDF {guardado.sentido === "pago" ? "orden de pago" : "recibo"}
             </button>
@@ -373,6 +393,18 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
         </div>
       )}
       {avisoPago && <div className="cc-obs-error">{avisoPago}</div>}
+      {linkFirma && (
+        <section className="adm-card cc-form-pago">
+          <p className="adm-card-kicker">LINK PARA FIRMAR A DISTANCIA</p>
+          <p>Mandale este link a quien tiene que firmar {linkFirma.etiqueta} (por WhatsApp, por ejemplo). Lo abre en el celular, ve el comprobante y firma con el dedo.</p>
+          <input className="cc-link-firma" readOnly value={linkFirma.url} onFocus={(e) => e.target.select()} />
+          <p className="cc-ayuda">Sirve una sola vez y vence el {fechaHoraArgentina(linkFirma.venceEn)}. Si generás otro, este deja de funcionar.</p>
+          <div className="cc-obs-botones">
+            <button type="button" className="adm-soft-button" onClick={() => void copiarLink()}>{linkFirma.copiado ? "¡Copiado!" : "Copiar link"}</button>
+            <button type="button" className="cc-link" onClick={() => setLinkFirma(null)}>Cerrar</button>
+          </div>
+        </section>
+      )}
       {firmando && (
         <PadFirma pagoId={firmando.pagoId} etiqueta={firmando.etiqueta}
           onListo={() => { setFirmando(null); setRecarga((n) => n + 1); setAvisoPago(null); }}
@@ -483,12 +515,16 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                         <div className="cc-obs-acciones cc-acciones-pago">
                           <button type="button" className="cc-link" onClick={() => void imprimirRecibo(m.id)}>{m.tipo === "pago" ? "Orden de pago" : "Recibo"}</button>
                           {m.firmado ? <span className="cc-obs-tipo cc-obs-cliente">Firmado</span>
-                            : ficha.permisos.puedeCargar && (
+                            : ficha.permisos.puedeCargar && (<>
                               <button type="button" className="cc-link" onClick={() => setFirmando({ pagoId: m.id,
                                 etiqueta: `${m.tipo === "pago" ? "la orden de pago" : "el recibo"}${m.numero ? ` ${m.importado ? m.numero : numeroComprobante(m.tipo, m.numero)}` : ""}` })}>
                                 Firmar
                               </button>
-                            )}
+                              <button type="button" className="cc-link" onClick={() => void generarLink(m.id,
+                                `${m.tipo === "pago" ? "la orden de pago" : "el recibo"}${m.numero ? ` ${m.importado ? m.numero : numeroComprobante(m.tipo, m.numero)}` : ""}`)}>
+                                Link para firmar
+                              </button>
+                            </>)}
                           {ficha.permisos.puedeCargar && m.pendiente > 0 && ficha.cuenta.rol !== "socio" && (
                             <button type="button" className="cc-link" onClick={() => abrir({ tipo: "aplicar", mov: m })}>Aplicar saldo</button>
                           )}

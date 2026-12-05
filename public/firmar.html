@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="referrer" content="no-referrer"/>
+  <meta name="robots" content="noindex, nofollow"/>
+  <title>Firmar comprobante | OPTIMA</title>
+  <style>
+    :root{font-family:Inter,Arial,system-ui,sans-serif;background:#f4f7fa;color:#0D1B2A}
+    body{margin:0;padding:16px;box-sizing:border-box;display:flex;justify-content:center}
+    main{width:min(560px,100%);background:white;border:1px solid #dbe4ea;border-radius:16px;padding:22px;box-sizing:border-box;box-shadow:0 8px 30px #0001}
+    h1{font-size:21px;margin:4px 0 2px}h2{font-size:15px;margin:18px 0 6px;color:#083f88}
+    p{line-height:1.5;margin:6px 0}.hint{color:#52616f;font-size:14px}.error{color:#a01515}.ok{color:#136a3b}
+    .total{display:flex;justify-content:space-between;align-items:center;border:1.5px solid #083f88;border-radius:10px;padding:10px 14px;margin:12px 0}
+    .total strong{font-size:22px}
+    table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;border-bottom:1px solid #e5e9ef;vertical-align:top}
+    td.num{text-align:right;white-space:nowrap}
+    label{display:block;margin:12px 0 4px;font-weight:600}
+    input[type=text],input[inputmode]{box-sizing:border-box;width:100%;font:inherit;padding:11px;border-radius:8px;border:1px solid #98a1ae}
+    canvas{width:100%;height:170px;border:1.5px dashed #98a1ae;border-radius:10px;touch-action:none;background:#fff;display:block}
+    .fila{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+    .acepto{display:flex;gap:8px;align-items:flex-start;font-weight:400;margin-top:14px}
+    button{box-sizing:border-box;font:inherit;padding:12px;border-radius:8px;border:0;cursor:pointer}
+    #firmar{width:100%;background:#0D1B2A;color:white;margin-top:14px}#firmar:disabled{opacity:.6;cursor:wait}
+    #borrar{background:none;color:#075a9f;padding:4px}
+    .codigo{font-family:"Courier New",monospace;font-size:18px;letter-spacing:1px}
+    footer{margin-top:18px;color:#8a96a3;font-size:12px}
+  </style>
+</head>
+<body>
+  <main>
+    <p class="hint" id="empresa">OPTIMA</p>
+    <h1 id="titulo">Firmar comprobante</h1>
+    <p id="estado" role="status" aria-live="polite">Cargando…</p>
+
+    <section id="comprobante" hidden>
+      <p id="quien"></p>
+      <div class="total"><span>Total</span><strong id="total"></strong></div>
+      <h2>Medios</h2>
+      <table><tbody id="medios"></tbody></table>
+      <div id="bloque-apl"><h2>Comprobantes que cancela</h2><table><tbody id="aplicaciones"></tbody></table></div>
+      <p id="saldo" class="hint"></p>
+    </section>
+
+    <form id="formulario" hidden novalidate>
+      <h2>Tu firma</h2>
+      <label for="nombre">Nombre y apellido</label>
+      <input id="nombre" type="text" maxlength="120" autocomplete="name" required/>
+      <label for="dni">DNI (opcional)</label>
+      <input id="dni" inputmode="numeric" maxlength="14"/>
+      <label>Firmá con el dedo</label>
+      <canvas id="lienzo" aria-label="Recuadro para firmar"></canvas>
+      <div class="fila"><span class="hint">Firmá dentro del recuadro.</span><button type="button" id="borrar">Borrar</button></div>
+      <label class="acepto"><input type="checkbox" id="acepto"/> <span>Leí el comprobante y firmo en conformidad.</span></label>
+      <p id="error" class="error" role="alert"></p>
+      <button type="submit" id="firmar">Firmar</button>
+    </form>
+
+    <section id="listo" hidden>
+      <p class="ok"><strong>¡Listo! El comprobante quedó firmado.</strong></p>
+      <p>Código de control: <span class="codigo" id="codigo"></span></p>
+      <p class="hint">Ya podés cerrar esta página. Quien te mandó el link puede ver el comprobante firmado.</p>
+    </section>
+    <footer>Emitido por OPTIMA.</footer>
+  </main>
+  <script>
+  (function () {
+    'use strict';
+    // El código viene después de "#": nunca viaja en la dirección al servidor.
+    var token = (location.hash.match(/^#t=([A-Za-z0-9._-]{20,120})$/) || [])[1] || '';
+    var $ = function (id) { return document.getElementById(id); };
+    var MEDIOS = { efectivo: 'Efectivo', transferencia: 'Transferencia', cheque: 'Cheque', echeq: 'Echeq', tarjeta: 'Tarjeta', especie: 'En especie', no_registrado: 'Sin detalle' };
+    var TIPOS = { factura_emitida: 'Factura', factura_recibida: 'Factura', remito_emitido: 'Remito', remito_recibido: 'Remito', nota_debito: 'Nota de débito',
+      comprobante_recibido: 'Comprobante', prestamo_otorgado: 'Préstamo', prestamo_recibido: 'Préstamo', gasto_por_cuenta: 'Gasto por cuenta', saldo_inicial: 'Saldo inicial' };
+    var plata = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2 });
+    var dinero = function (c) { return plata.format(c / 100); };
+    var fecha = function (iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : ''; };
+    function estado(texto, clase) { var e = $('estado'); e.textContent = texto; e.className = clase || ''; e.hidden = !texto; }
+    function fila(tbody, celdas) {
+      var tr = document.createElement('tr');
+      celdas.forEach(function (c, i) { var td = document.createElement('td'); td.textContent = c; if (i === celdas.length - 1) td.className = 'num'; tr.appendChild(td); });
+      tbody.appendChild(tr);
+    }
+    function pedir(cuerpo) {
+      return fetch('/api/cuentas-corrientes?vista=cc-firma-remota', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cuerpo), credentials: 'omit', cache: 'no-store' })
+        .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'No se pudo conectar. Probá de nuevo.' }; }); })
+        .catch(function () { return { ok: false, error: 'No se pudo conectar. Revisá tu conexión y probá de nuevo.' }; });
+    }
+
+    function mostrar(d) {
+      var p = d.pago, esPago = p.sentido === 'pago';
+      var numero = p.importado ? (p.numero ? String(p.numero) : '') : (p.numero ? (esPago ? 'OP-' : 'REC-') + String(p.numero).padStart(6, '0') : '');
+      $('empresa').textContent = d.empresa;
+      $('titulo').textContent = (esPago ? 'Orden de pago' : 'Recibo') + (numero ? ' ' + numero : '');
+      $('quien').textContent = (esPago ? 'Entregado a: ' : 'Recibido de: ') + p.cuenta + (p.cuit ? ' · CUIT ' + p.cuit : '') + ' · Fecha ' + fecha(p.fecha);
+      $('total').textContent = dinero(p.total);
+      p.medios.forEach(function (m) {
+        var datos = [m.referencia ? (m.medio === 'transferencia' ? 'Op. ' : 'Nº ') + m.referencia : '', m.detalle || '', m.fechaPago ? 'Fecha de pago ' + fecha(m.fechaPago) : '']
+          .filter(Boolean).join(' · ');
+        fila($('medios'), [MEDIOS[m.medio] || m.medio, datos, dinero(m.importe)]);
+      });
+      var vig = p.aplicaciones.filter(function (a) { return a.vigente; });
+      if (!vig.length) $('bloque-apl').hidden = true;
+      vig.forEach(function (a) { fila($('aplicaciones'), [fecha(a.fecha), (TIPOS[a.tipo] || a.tipo) + (a.numero ? ' ' + a.numero : ''), dinero(a.importe)]); });
+      var s = p.saldoResultante;
+      $('saldo').textContent = 'Saldo de la cuenta después de este ' + (esPago ? 'pago' : 'cobro') + ': ' + dinero(Math.abs(s)) +
+        (s > 0 ? ' (a su cargo)' : s < 0 ? ' (a su favor)' : '');
+      $('comprobante').hidden = false; $('formulario').hidden = false;
+      estado('Leé el comprobante y firmá abajo. El link vence el ' + fecha(d.venceEn) + '.', 'hint');
+      prepararLienzo();
+    }
+
+    // ---- pad de firma (mismo resultado que en el local: PNG de 600x200)
+    var lienzo = $('lienzo'), g = null, dibujando = false, trazos = 0;
+    function prepararLienzo() {
+      var escala = window.devicePixelRatio || 1;
+      lienzo.width = Math.round(lienzo.clientWidth * escala); lienzo.height = Math.round(lienzo.clientHeight * escala);
+      g = lienzo.getContext('2d'); g.scale(escala, escala);
+      g.lineWidth = 2.6; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#0f172a';
+    }
+    function punto(e) { var r = lienzo.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    lienzo.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); lienzo.setPointerCapture(e.pointerId); dibujando = true;
+      var p = punto(e); g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x + 0.1, p.y + 0.1); g.stroke();
+    });
+    lienzo.addEventListener('pointermove', function (e) { if (!dibujando) return; e.preventDefault(); var p = punto(e); g.lineTo(p.x, p.y); g.stroke(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { lienzo.addEventListener(t, function () { if (dibujando) trazos++; dibujando = false; }); });
+    $('borrar').addEventListener('click', function () { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, lienzo.width, lienzo.height); g.restore(); trazos = 0; });
+    function exportar() {
+      var salida = document.createElement('canvas'); salida.width = 600; salida.height = 200;
+      salida.getContext('2d').drawImage(lienzo, 0, 0, 600, 200);
+      return salida.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
+    }
+
+    $('formulario').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var error = $('error'); error.textContent = '';
+      var nombre = $('nombre').value.trim().replace(/\s+/g, ' ');
+      var dni = $('dni').value.replace(/[.\s-]/g, '');
+      if (nombre.length < 3) { error.textContent = 'Escribí tu nombre y apellido.'; return; }
+      if (dni && !/^\d{6,11}$/.test(dni)) { error.textContent = 'El DNI tiene que tener solo números.'; return; }
+      if (trazos < 1) { error.textContent = 'Falta la firma.'; return; }
+      if (!$('acepto').checked) { error.textContent = 'Marcá que leíste el comprobante.'; return; }
+      var boton = $('firmar'); boton.disabled = true; boton.textContent = 'Firmando…';
+      pedir({ accion: 'firmar', t: token, nombre: nombre, dni: dni || null, imagen: exportar() }).then(function (r) {
+        if (r && r.ok) {
+          $('formulario').hidden = true; $('listo').hidden = false; $('codigo').textContent = r.firma.codigo;
+          estado('', ''); window.scrollTo(0, 0);
+        } else {
+          error.textContent = (r && r.error) || 'No se pudo firmar. Probá de nuevo.';
+          boton.disabled = false; boton.textContent = 'Firmar';
+        }
+      });
+    });
+
+    if (!token) { estado('Este link no es válido. Pedí uno nuevo a quien te lo mandó.', 'error'); return; }
+    pedir({ accion: 'ver', t: token }).then(function (r) {
+      if (r && r.ok) mostrar(r); else estado((r && r.error) || 'Este link no es válido.', 'error');
+    });
+  })();
+  </script>
+</body>
+</html>

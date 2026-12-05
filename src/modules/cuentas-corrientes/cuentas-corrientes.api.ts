@@ -109,6 +109,11 @@ export function fechaHoraArgentina(valor: string): string {
   return new Intl.DateTimeFormat("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit",
     year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(d).replace(",", "");
 }
+/** Link para firmar a distancia: vale 72 horas y sirve una vez. */
+export const crearLinkFirma = (pago: string, empresaNombre: string) =>
+  enviar<{ token: string; venceEn: string; horas: number }>("/api/cuentas-corrientes?vista=cc-firma-link", { pago, empresaNombre });
+/** El código va después de "#": el navegador no lo manda al servidor ni lo guarda en registros. */
+export const urlFirma = (origen: string, token: string) => `${origen}/firmar.html#t=${token}`;
 const URL_PAGO = "/api/cuentas-corrientes?vista=cc-pago";
 export const registrarPago = (cuerpo: { cuenta: string; sentido: "cobro" | "pago"; fecha: string; medios: MedioCarga[];
   aplicaciones: AplicacionCarga[]; observacion: string | null }) => enviar<ResultadoPago>(URL_PAGO, { accion: "registrar", ...cuerpo });

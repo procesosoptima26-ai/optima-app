@@ -34,9 +34,10 @@ export const PERMISOS_ESCRITURA_CC: Readonly<Record<string, readonly boolean[]>>
   cc_observaciones: [true, true, true, false, false],
   cc_firmas: [true, true, false, false, false],
   cc_compensaciones: [true, true, true, false, false],
+  cc_firma_links: [true, true, true, false, false],
 };
 const TABLAS = Object.keys(PERMISOS_ESCRITURA_CC);
-const TABLAS_ESCRITAS = ["cc_observaciones", "cc_auditoria", "cc_pagos", "cc_pago_medios", "cc_echeqs", "cc_aplicaciones", "cc_firmas", "cc_compensaciones",
+const TABLAS_ESCRITAS = ["cc_observaciones", "cc_auditoria", "cc_pagos", "cc_pago_medios", "cc_echeqs", "cc_aplicaciones", "cc_firmas", "cc_compensaciones", "cc_firma_links",
   "cc_terceros", "cc_cuentas", "cc_documentos", "cc_documento_impuestos"];
 
 export function configuracionEscrituraCCValida(config: ConfigEscrituraCC): boolean {

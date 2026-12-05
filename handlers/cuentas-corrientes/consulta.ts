@@ -270,6 +270,17 @@ SELECT a.documento_id, coalesce(a.pago_id, a.nota_credito_id) AS origen_id,
 FROM optima_operativo.cc_aplicaciones a WHERE a.cuenta_id = $1 AND a.estado = 'vigente'`;
 
 // ---------------------------------------------------------------- armado (funciones puras)
+/** Detalle completo de un recibo u orden de pago (medios, comprobantes, saldo y firma verificada). */
+export async function leerPagoDetalle(c: ConexionPgNode183, id: string, verSocios: boolean) {
+  const pago = (await c.query(SQL_PAGO, [id, verSocios])).rows[0];
+  if (!pago) return null;
+  const medios = (await c.query(SQL_PAGO_MEDIOS, [id])).rows;
+  const apls = (await c.query(SQL_PAGO_APLICACIONES, [id])).rows;
+  const saldo = (await c.query(SQL_SALDO_HASTA, [String(pago.cuenta_id), id])).rows[0];
+  const firma = await leerFirmaVerificada(c, id);
+  return { ...armarPago(pago, medios, apls, saldo), firma };
+}
+
 export type CuentaListada = {
   id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean; terceroId: string;
   saldo: number; pendientes: number; importePendiente: number; masViejo: string | null; sinAplicar: number;
@@ -454,17 +465,9 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
     if (vista === "cc-pago") {
       const id = typeof req.query.pago === "string" ? req.query.pago.toLowerCase() : "";
       if (!UUID.test(id)) return res.status(400).json({ ok: false, error: "Pago inválido" });
-      const r = await enTransaccionLectura(deps.pool, empresa, async (c) => {
-        const pago = (await c.query(SQL_PAGO, [id, verSocios])).rows[0];
-        if (!pago) return null;
-        const medios = (await c.query(SQL_PAGO_MEDIOS, [id])).rows;
-        const apls = (await c.query(SQL_PAGO_APLICACIONES, [id])).rows;
-        const saldo = (await c.query(SQL_SALDO_HASTA, [String(pago.cuenta_id), id])).rows[0];
-        const firma = await leerFirmaVerificada(c, id);
-        return { pago, medios, apls, saldo, firma };
-      });
-      if (!r) return res.status(404).json({ ok: false, error: "No se encontró el pago" });
-      return res.status(200).json({ ok: true, pago: { ...armarPago(r.pago, r.medios, r.apls, r.saldo), firma: r.firma } });
+      const pago = await enTransaccionLectura(deps.pool, empresa, (c) => leerPagoDetalle(c, id, verSocios));
+      if (!pago) return res.status(404).json({ ok: false, error: "No se encontró el pago" });
+      return res.status(200).json({ ok: true, pago });
     }
     return res.status(400).json({ ok: false, error: "Vista no válida" });
   } catch (error) {

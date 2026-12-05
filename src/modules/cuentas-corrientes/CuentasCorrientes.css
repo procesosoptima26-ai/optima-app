@@ -102,3 +102,6 @@
 /* Compensación: los dos lados uno al lado del otro */
 .cc-compensar-lados { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
 .cc-compensar-lados > div { display: flex; flex-direction: column; gap: 6px; }
+
+/* Link de firma a distancia */
+.cc-link-firma { width: 100%; padding: 8px 10px; border: 1px solid var(--optima-border); border-radius: 10px; font: inherit; font-size: 13px; background: #f8fafc; }

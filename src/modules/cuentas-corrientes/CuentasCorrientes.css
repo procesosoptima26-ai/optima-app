@@ -115,3 +115,4 @@
 
 /* Tarjetas que filtran (cheques recibidos) */
 .cc-tarjeta-boton { text-align: left; cursor: pointer; font: inherit; }
+.cc-acciones-cheque { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }

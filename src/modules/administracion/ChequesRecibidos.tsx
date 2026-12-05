@@ -126,12 +126,12 @@ export default function ChequesRecibidos() {
                       {c.entregadoA ? ` a ${c.entregadoA}` : ""}{c.depositadoEn ? ` · depositado el ${fechaCorta(c.depositadoEn)}` : ""}
                       {c.acreditadoEn ? ` · acreditado el ${fechaCorta(c.acreditadoEn)}` : ""}{c.motivo && ["rechazado", "anulado"].includes(c.estado) ? ` · ${c.motivo}` : ""}</small>
                     {datos.puedeCargar && (
-                      <span className="cc-obs-acciones cc-acciones-pago">
-                        {c.estado === "en_cartera" && <button type="button" className="cc-link" disabled={ocupado === c.id} onClick={() => void hacer(c, "depositar")}>Depositado</button>}
-                        {c.estado === "depositado" && <button type="button" className="cc-link" disabled={ocupado === c.id} onClick={() => void hacer(c, "acreditar")}>Acreditado</button>}
+                      <span className="cc-obs-acciones cc-acciones-pago cc-acciones-cheque">
+                        {c.estado === "en_cartera" && <button type="button" className="cc-link" disabled={ocupado === c.id} onClick={() => void hacer(c, "depositar")}>Marcar depositado</button>}
+                        {c.estado === "depositado" && <button type="button" className="cc-link" disabled={ocupado === c.id} onClick={() => void hacer(c, "acreditar")}>Marcar acreditado</button>}
                         {c.estado === "depositado" && <button type="button" className="cc-link" disabled={ocupado === c.id} onClick={() => void hacer(c, "volver_cartera")}>Volver a cartera</button>}
                         {["en_cartera", "depositado", "entregado"].includes(c.estado) && (
-                          <button type="button" className="cc-link cc-link-peligro" disabled={ocupado === c.id} onClick={() => void hacer(c, "rechazar")}>Rechazado</button>
+                          <button type="button" className="cc-link cc-link-peligro" disabled={ocupado === c.id} onClick={() => void hacer(c, "rechazar")}>Marcar como rechazado</button>
                         )}
                       </span>
                     )}

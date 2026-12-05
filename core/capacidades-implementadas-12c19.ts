@@ -34,4 +34,9 @@ export const CAPACIDADES_OPERATIVAS_12C19: readonly DefinicionCapacidadComercial
   // Etapa 2 (primera escritura): observaciones por movimiento (agregar, editar, eliminar).
   { id: "cuentas_corrientes.observaciones.gestionar", modulo: "CUENTAS_CORRIENTES", submodulo: null,
     permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  // Etapa 2: cobros y pagos (registrar y aplicar saldo con CARGAR; anular con ANULAR).
+  { id: "cuentas_corrientes.pagos.registrar", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  { id: "cuentas_corrientes.pagos.anular", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.anular", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
 ]);

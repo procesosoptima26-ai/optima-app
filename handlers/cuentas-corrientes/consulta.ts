@@ -17,7 +17,7 @@ import type { ConexionPgNode183, PoolPgNode183 } from "../../core/adaptador-pg-n
 import { esIdEmpresaEstable } from "../../lib/empresa-estable.js";
 import { armarObservacion, type ObservacionPublica } from "./observaciones.js";
 
-type Autorizado = { contexto: { permisos: readonly string[]; empresa: { idEstable?: string } } } | null;
+type Autorizado = { sucursales?: readonly string[]; contexto: { permisos: readonly string[]; empresa: { idEstable?: string } } } | null;
 export type DependenciasCC = Readonly<{
   autorizar: (req: VercelRequest, res: VercelResponse) => Promise<Autorizado>;
   pool: PoolPgNode183 & { configurado(): boolean };
@@ -108,6 +108,62 @@ SELECT o.id, o.documento_id, o.pago_id, o.texto, o.visible_cliente, o.version,
 FROM optima_operativo.cc_observaciones o
 WHERE o.cuenta_id = $1 AND o.estado = 'vigente'
 ORDER BY o.creado_en, o.id`;
+
+const SQL_PAGO = `
+SELECT p.id, p.cuenta_id, p.sentido, p.numero, p.fecha, round(p.total * 100)::bigint AS total, p.estado, p.observacion,
+  p.origen, p.creado_por, p.creado_en, p.anulado_por, p.anulado_en, p.motivo_anulacion,
+  t.nombre, t.cuit, c.rol
+FROM optima_operativo.cc_pagos p
+JOIN optima_operativo.cc_cuentas c ON c.id = p.cuenta_id
+JOIN optima_operativo.cc_terceros t ON t.id = c.tercero_id
+WHERE p.id = $1 AND ($2::boolean OR c.rol <> 'socio')`;
+
+const SQL_PAGO_MEDIOS = `
+SELECT m.medio, round(m.importe * 100)::bigint AS importe, m.sucursal, m.referencia, m.detalle, e.fecha_pago, e.estado_manual
+FROM optima_operativo.cc_pago_medios m
+LEFT JOIN optima_operativo.cc_echeqs e ON e.pago_medio_id = m.id
+WHERE m.pago_id = $1 ORDER BY m.id`;
+
+const SQL_PAGO_APLICACIONES = `
+SELECT d.tipo, d.numero, d.fecha, round(a.importe * 100)::bigint AS importe, a.estado
+FROM optima_operativo.cc_aplicaciones a JOIN optima_operativo.cc_documentos d ON d.id = a.documento_id
+WHERE a.pago_id = $1 ORDER BY d.fecha, d.id`;
+
+/** Saldo de la cuenta con todos los movimientos confirmados hasta ese pago inclusive (mismo orden que la ficha). */
+const SQL_SALDO_HASTA = `
+WITH ref AS (SELECT fecha, creado_en, id FROM optima_operativo.cc_pagos WHERE id = $2),
+movs AS (
+  SELECT d.fecha, d.creado_en, d.id, d.efecto * round(d.importe * 100)::bigint AS v
+  FROM optima_operativo.cc_documentos d WHERE d.cuenta_id = $1 AND d.estado = 'confirmado'
+  UNION ALL
+  SELECT p.fecha, p.creado_en, p.id, p.efecto * round(p.total * 100)::bigint
+  FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'confirmado')
+SELECT coalesce(sum(v), 0)::bigint AS saldo FROM movs, ref
+WHERE (movs.fecha, movs.creado_en, movs.id::text) <= (ref.fecha, ref.creado_en, ref.id::text)`;
+
+export type PagoDetalle = {
+  id: string; cuentaId: string; cuenta: string; cuit: string | null; rol: string; sentido: "cobro" | "pago"; numero: number | null;
+  fecha: string; total: number; estado: string; observacion: string | null; importado: boolean; creadoPor: string;
+  anulado: { por: string | null; en: string | null; motivo: string | null } | null; saldoResultante: number;
+  medios: Array<{ medio: string; importe: number; sucursal: string | null; referencia: string | null; detalle: string | null;
+    fechaPago: string | null; estadoEcheq: string | null }>;
+  aplicaciones: Array<{ tipo: string; numero: string | null; fecha: string; importe: number; vigente: boolean }>;
+};
+export function armarPago(p: Record<string, unknown>, medios: readonly Record<string, unknown>[],
+  apls: readonly Record<string, unknown>[], saldo: Record<string, unknown> | undefined): PagoDetalle {
+  return {
+    id: String(p.id), cuentaId: String(p.cuenta_id), cuenta: String(p.nombre), cuit: texto(p.cuit), rol: String(p.rol),
+    sentido: p.sentido === "pago" ? "pago" : "cobro", numero: p.numero == null ? null : Number(p.numero),
+    fecha: fecha(p.fecha) ?? "", total: entero(p.total), estado: String(p.estado), observacion: texto(p.observacion),
+    importado: p.origen === "importado", creadoPor: String(p.creado_por),
+    anulado: p.estado === "anulado" ? { por: texto(p.anulado_por), en: texto(p.anulado_en), motivo: texto(p.motivo_anulacion) } : null,
+    saldoResultante: entero(saldo?.saldo ?? 0),
+    medios: medios.map((m) => ({ medio: String(m.medio), importe: entero(m.importe), sucursal: texto(m.sucursal),
+      referencia: texto(m.referencia), detalle: texto(m.detalle), fechaPago: fecha(m.fecha_pago), estadoEcheq: texto(m.estado_manual) })),
+    aplicaciones: apls.map((a) => ({ tipo: String(a.tipo), numero: texto(a.numero), fecha: fecha(a.fecha) ?? "",
+      importe: entero(a.importe), vigente: a.estado === "vigente" })),
+  };
+}
 
 const SQL_APLICACIONES = `
 SELECT a.documento_id, coalesce(a.pago_id, a.nota_credito_id) AS origen_id,
@@ -237,6 +293,7 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
   const verSocios = autorizado.contexto.permisos.includes("cuentasCorrientes.verSocios");
   const puedeExportar = autorizado.contexto.permisos.includes("cuentasCorrientes.exportar");
   const puedeCargar = autorizado.contexto.permisos.includes("cuentasCorrientes.cargar");
+  const puedeAnular = autorizado.contexto.permisos.includes("cuentasCorrientes.anular");
   const vista = typeof req.query.vista === "string" ? req.query.vista : "";
 
   try {
@@ -244,7 +301,7 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
       const filas = await enTransaccionLectura(deps.pool, empresa,
         async (c) => (await c.query(SQL_CUENTAS, [verSocios, TIPOS_DEUDA])).rows);
       const cuentas = armarCuentas(filas);
-      return res.status(200).json({ ok: true, cuentas, totales: totalizar(cuentas), permisos: { verSocios, puedeExportar, puedeCargar } });
+      return res.status(200).json({ ok: true, cuentas, totales: totalizar(cuentas), permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular } });
     }
     if (vista === "cc-ficha") {
       const id = typeof req.query.cuenta === "string" ? req.query.cuenta.toLowerCase() : "";
@@ -265,8 +322,23 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
           rol: String(r.cuenta.rol), compensable: r.cuenta.compensable === true },
         aRevisar: motivoRevision(String(r.cuenta.rol), movimientos.length ? movimientos[movimientos.length - 1].saldo : 0),
         saldo: movimientos.length ? movimientos[movimientos.length - 1].saldo : 0,
-        movimientos, permisos: { verSocios, puedeExportar, puedeCargar },
+        movimientos, permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
+        sucursales: [...(autorizado.sucursales ?? [])],
       });
+    }
+    if (vista === "cc-pago") {
+      const id = typeof req.query.pago === "string" ? req.query.pago.toLowerCase() : "";
+      if (!UUID.test(id)) return res.status(400).json({ ok: false, error: "Pago inválido" });
+      const r = await enTransaccionLectura(deps.pool, empresa, async (c) => {
+        const pago = (await c.query(SQL_PAGO, [id, verSocios])).rows[0];
+        if (!pago) return null;
+        const medios = (await c.query(SQL_PAGO_MEDIOS, [id])).rows;
+        const apls = (await c.query(SQL_PAGO_APLICACIONES, [id])).rows;
+        const saldo = (await c.query(SQL_SALDO_HASTA, [String(pago.cuenta_id), id])).rows[0];
+        return { pago, medios, apls, saldo };
+      });
+      if (!r) return res.status(404).json({ ok: false, error: "No se encontró el pago" });
+      return res.status(200).json({ ok: true, pago: armarPago(r.pago, r.medios, r.apls, r.saldo) });
     }
     return res.status(400).json({ ok: false, error: "Vista no válida" });
   } catch (error) {

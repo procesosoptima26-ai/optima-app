@@ -7,6 +7,7 @@ import { manejarCuentasCorrientes } from "../../handlers/cuentas-corrientes/cons
 import { crearPoolLecturaCC } from "../../lib/pool-lectura-cuentas-corrientes.js";
 import { manejarObservacion } from "../../handlers/cuentas-corrientes/observaciones.js";
 import { crearPoolEscrituraCC } from "../../lib/pool-escritura-cuentas-corrientes.js";
+import { manejarPago } from "../../handlers/cuentas-corrientes/pagos.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -258,6 +259,21 @@ export default async function handler(
     // de funciones de Vercel. Tiene su propia autorización: NO usa la de Administración.
     // Va ANTES del control de método porque las observaciones se guardan con POST.
     if (typeof req.query.vista === "string" && req.query.vista.startsWith("cc-")) {
+      if (req.query.vista === "cc-pago" && req.method === "POST") {
+        return await manejarPago(req, res, {
+          autorizarCarga: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.cargar",
+            capacidadComercial: "cuentas_corrientes.pagos.registrar",
+          }),
+          autorizarAnulacion: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.anular",
+            capacidadComercial: "cuentas_corrientes.pagos.anular",
+          }),
+          pool: poolEscrituraCuentasCorrientes,
+        });
+      }
       if (req.query.vista === "cc-observacion") {
         return await manejarObservacion(req, res, {
           autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {

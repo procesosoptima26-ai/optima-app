@@ -22,19 +22,19 @@ const ROL = /^optima_[a-z][a-z0-9_]{2,48}$/;
 const PRIVILEGIOS = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"] as const;
 /** Permisos EXACTOS esperados: [SELECT, INSERT, UPDATE, DELETE, TRUNCATE]. Cualquier diferencia = no conecta. */
 export const PERMISOS_ESCRITURA_CC: Readonly<Record<string, readonly boolean[]>> = {
-  cc_terceros: [false, false, false, false, false],
+  cc_terceros: [true, false, false, false, false],
   cc_cuentas: [true, false, false, false, false],
   cc_documentos: [true, false, false, false, false],
   cc_documento_impuestos: [false, false, false, false, false],
-  cc_pagos: [true, false, false, false, false],
-  cc_pago_medios: [false, false, false, false, false],
-  cc_echeqs: [false, false, false, false, false],
-  cc_aplicaciones: [false, false, false, false, false],
+  cc_pagos: [true, true, true, false, false],
+  cc_pago_medios: [true, true, false, false, false],
+  cc_echeqs: [true, true, true, false, false],
+  cc_aplicaciones: [true, true, true, false, false],
   cc_auditoria: [false, true, false, false, false],
   cc_observaciones: [true, true, true, false, false],
 };
 const TABLAS = Object.keys(PERMISOS_ESCRITURA_CC);
-const TABLAS_ESCRITAS = ["cc_observaciones", "cc_auditoria"];
+const TABLAS_ESCRITAS = ["cc_observaciones", "cc_auditoria", "cc_pagos", "cc_pago_medios", "cc_echeqs", "cc_aplicaciones"];
 
 export function configuracionEscrituraCCValida(config: ConfigEscrituraCC): boolean {
   if (!ROL.test(config.rol) || typeof config.dsn !== "string" || config.dsn.length > 2048) return false;

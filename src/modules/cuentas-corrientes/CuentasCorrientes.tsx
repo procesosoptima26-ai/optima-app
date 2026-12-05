@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import {
   aCSV, crearObservacion, descargar, dinero, editarObservacion, eliminarObservacion, ErrorCC, fechaCorta,
   LARGO_MAXIMO_OBSERVACION, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
-  type MovimientoCC, type ObservacionCC,
+  type MovimientoCC, type ObservacionCC, anularPago, numeroComprobante, obtenerPago, type ResultadoPago,
   ROLES_CC, TIPOS_CC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
-import { abrirResumen, armarResumen, desdePorDefecto, hoyISO } from "./resumen-cuenta";
+import { abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
+import { FormularioAplicar, FormularioPago } from "./FormularioPago";
 import "../administracion/Administracion.css";
 import "./CuentasCorrientes.css";
 
@@ -160,6 +161,33 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const [desde, setDesde] = useState(desdePorDefecto());
   const [hasta, setHasta] = useState(hoyISO());
   const [avisoResumen, setAvisoResumen] = useState<string | null>(null);
+  const [formulario, setFormulario] = useState<{ tipo: "nuevo"; sentido: "cobro" | "pago" } | { tipo: "aplicar"; mov: MovimientoCC } | null>(null);
+  const [guardado, setGuardado] = useState<ResultadoPago | null>(null);
+  const [avisoPago, setAvisoPago] = useState<string | null>(null);
+
+  function listo(r: ResultadoPago) {
+    setFormulario(null); setGuardado(r); setRecarga((n) => n + 1);
+  }
+  async function imprimirRecibo(pagoId: string) {
+    const ventana = window.open("", "_blank");   // se abre en el clic: el navegador no la bloquea
+    if (!ventana) { setAvisoPago("El navegador bloqueó la ventana del recibo. Permití ventanas emergentes para este sitio."); return; }
+    try {
+      const { pago } = await obtenerPago(pagoId);
+      abrirRecibo(pago, empresa || "", ventana);
+    } catch (e) {
+      ventana.close();
+      setAvisoPago(e instanceof Error ? e.message : "No se pudo armar el recibo.");
+    }
+  }
+  async function anular(m: MovimientoCC) {
+    const motivo = window.prompt("Motivo de la anulación (obligatorio). Las facturas que cancelaba vuelven a quedar pendientes:");
+    if (motivo === null) return;
+    if (motivo.trim().length < 5) { setAvisoPago("El motivo tiene que tener al menos 5 caracteres."); return; }
+    try {
+      await anularPago(m.id, motivo.trim());
+      setAvisoPago(null); setGuardado(null); setRecarga((n) => n + 1);
+    } catch (e) { setAvisoPago(e instanceof Error ? e.message : "No se pudo anular."); }
+  }
 
   useEffect(() => {
     let vigente = true;
@@ -195,12 +223,20 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
     <div className="adm-stack">
       <div className="cc-barra">
         {volver}
-        {ficha.permisos.puedeExportar && (
+        {(ficha.permisos.puedeExportar || ficha.permisos.puedeCargar) && (
           <span className="cc-barra-acciones">
-            {ficha.cuenta.rol !== "socio" && (
+            {ficha.permisos.puedeCargar && ficha.cuenta.rol !== "proveedor" && (
+              <button className="adm-soft-button" type="button" onClick={() => { setGuardado(null); setFormulario({ tipo: "nuevo", sentido: "cobro" }); }}>
+                {ficha.cuenta.rol === "cliente" ? "Registrar cobro" : "Registrar cobro o pago"}
+              </button>
+            )}
+            {ficha.permisos.puedeCargar && ficha.cuenta.rol === "proveedor" && (
+              <button className="adm-soft-button" type="button" onClick={() => { setGuardado(null); setFormulario({ tipo: "nuevo", sentido: "pago" }); }}>Registrar pago</button>
+            )}
+            {ficha.permisos.puedeExportar && ficha.cuenta.rol !== "socio" && (
               <button className="adm-soft-button" type="button" onClick={() => setResumenAbierto((v) => !v)}>Resumen PDF</button>
             )}
-            <button className="adm-soft-button" type="button" onClick={exportar}>Descargar CSV</button>
+            {ficha.permisos.puedeExportar && <button className="adm-soft-button" type="button" onClick={exportar}>Descargar CSV</button>}
           </span>
         )}
       </div>
@@ -209,6 +245,13 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
         <section className="adm-card cc-resumen-pdf">
           <p className="adm-card-kicker">RESUMEN DE CUENTA PARA ENVIAR</p>
           <p>Incluye el saldo, los comprobantes pendientes y los movimientos del período. Solo salen las observaciones marcadas "Para el cliente".</p>
+          <div className="cc-obs-botones">
+            {[1, 3, 6].map((n) => (
+              <button key={n} type="button" className="cc-link" onClick={() => { setHasta(hoyISO()); setDesde(desdeMeses(n, hoyISO())); }}>
+                Últimos {n} {n === 1 ? "mes" : "meses"}
+              </button>
+            ))}
+          </div>
           <div className="cc-resumen-fechas">
             <label>Desde <input type="date" value={desde} max={hasta} onChange={(e) => setDesde(e.target.value)} /></label>
             <label>Hasta <input type="date" value={hasta} min={desde} onChange={(e) => setHasta(e.target.value)} /></label>
@@ -218,6 +261,24 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
           {avisoResumen && <div className="cc-obs-error">{avisoResumen}</div>}
         </section>
       )}
+
+      {formulario?.tipo === "nuevo" && (
+        <FormularioPago ficha={ficha} sentidoInicial={formulario.sentido} onListo={listo} onCancelar={() => setFormulario(null)} />
+      )}
+      {formulario?.tipo === "aplicar" && (
+        <FormularioAplicar ficha={ficha} pago={{ id: formulario.mov.id, tipo: formulario.mov.tipo, numero: formulario.mov.numero,
+          pendiente: formulario.mov.pendiente, importado: formulario.mov.importado }} onListo={listo} onCancelar={() => setFormulario(null)} />
+      )}
+      {guardado && (
+        <div className="cc-guardado">
+          <span>Guardado: <strong>{guardado.sentido === "pago" ? "Orden de pago" : "Recibo"} {numeroComprobante(guardado.sentido, guardado.numero)}</strong>
+            {" · "}total {dinero(guardado.total)}{guardado.aFavor > 0 ? ` · queda a favor ${dinero(guardado.aFavor)}` : ""}</span>
+          <button type="button" className="adm-soft-button" onClick={() => void imprimirRecibo(guardado.pago)}>
+            Imprimir {guardado.sentido === "pago" ? "orden de pago" : "recibo"}
+          </button>
+        </div>
+      )}
+      {avisoPago && <div className="cc-obs-error">{avisoPago}</div>}
 
       <section className="adm-card cc-ficha-cabecera">
         <div>
@@ -267,7 +328,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                   <tr key={m.id} className={m.enEspera ? "cc-en-espera" : undefined}>
                     <td>{fechaCorta(m.fecha)}</td>
                     <td>
-                      <strong>{TIPOS_CC[m.tipo] ?? m.tipo}{m.numero ? ` ${m.numero}` : ""}</strong>
+                      <strong>{TIPOS_CC[m.tipo] ?? m.tipo}{m.numero ? ` ${m.clase === "pago" && !m.importado ? numeroComprobante(m.tipo, m.numero) : m.numero}` : ""}</strong>
                       <div className="cc-detalle">
                         {m.medios && <span>{m.medios}</span>}
                         {m.sucursal && <span>{m.sucursal}</span>}
@@ -278,6 +339,17 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                       {m.aplicaciones.length > 0 && (
                         <div className="cc-detalle cc-aplicaciones">
                           {m.aplicaciones.map((a) => <span key={a.id}>↳ {etiquetaDe.get(a.id) ?? "otro movimiento"}: {dinero(a.importe)}</span>)}
+                        </div>
+                      )}
+                      {m.clase === "pago" && (
+                        <div className="cc-obs-acciones cc-acciones-pago">
+                          <button type="button" className="cc-link" onClick={() => void imprimirRecibo(m.id)}>{m.tipo === "pago" ? "Orden de pago" : "Recibo"}</button>
+                          {ficha.permisos.puedeCargar && m.pendiente > 0 && ficha.cuenta.rol !== "socio" && (
+                            <button type="button" className="cc-link" onClick={() => { setGuardado(null); setFormulario({ tipo: "aplicar", mov: m }); }}>Aplicar saldo</button>
+                          )}
+                          {ficha.permisos.puedeAnular && (
+                            <button type="button" className="cc-link cc-link-peligro" onClick={() => void anular(m)}>Anular</button>
+                          )}
                         </div>
                       )}
                       <Observaciones cuentaId={ficha.cuenta.id} movimiento={m}

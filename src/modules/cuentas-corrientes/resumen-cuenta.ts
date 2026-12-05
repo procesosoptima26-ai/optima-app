@@ -8,16 +8,32 @@
  *    positivo = "Saldo a su cargo"; negativo = "Saldo a su favor".
  *  - Todo texto se escapa (nombres y observaciones no pueden inyectar HTML).
  */
-import { dinero, fechaCorta, TIPOS_CC, type FichaCC, type MovimientoCC } from "./cuentas-corrientes.api.js";
+import { dinero, fechaCorta, numeroComprobante, TIPOS_CC, type FichaCC, type MovimientoCC, type PagoDetalle } from "./cuentas-corrientes.api.js";
 
 export type DatosResumen = {
   empresa: string; cuenta: string; cuit: string | null; desde: string; hasta: string; emitido: string;
   saldoAnterior: number; saldoFinal: number;
   movimientos: Array<{ fecha: string; detalle: string; debe: number; haber: number; saldo: number; notas: string[] }>;
-  pendientes: Array<{ fecha: string; detalle: string; importe: number; pendiente: number }>;
+  pendientes: Array<{ fecha: string; detalle: string; importe: number; pendiente: number; dias: number }>;
 };
 
-const etiqueta = (m: MovimientoCC) => `${TIPOS_CC[m.tipo] ?? m.tipo}${m.numero ? ` ${m.numero}` : ""}`;
+/** Días entre dos fechas AAAA-MM-DD (antigüedad de un pendiente a la fecha de corte). */
+export function diasEntre(desde: string, hasta: string): number {
+  return Math.max(0, Math.round((Date.parse(`${hasta}T00:00:00Z`) - Date.parse(`${desde}T00:00:00Z`)) / 86_400_000));
+}
+/** Desde para "últimos N meses" hasta la fecha dada (el mismo día, N meses antes). */
+export function desdeMeses(meses: number, hasta: string): string {
+  const [a, m, d] = hasta.split("-").map(Number);
+  const f = new Date(Date.UTC(a, m - 1 - meses, 1));
+  const ultimo = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth() + 1, 0)).getUTCDate();
+  f.setUTCDate(Math.min(d, ultimo));
+  return f.toISOString().slice(0, 10);
+}
+
+const etiqueta = (m: MovimientoCC) => {
+  const numero = m.clase === "pago" && !m.importado ? numeroComprobante(m.tipo, m.numero) : m.numero;
+  return `${TIPOS_CC[m.tipo] ?? m.tipo}${numero ? ` ${numero}` : ""}`;
+};
 
 /** Fecha local de hoy en formato AAAA-MM-DD. */
 export function hoyISO(d = new Date()): string {
@@ -47,33 +63,11 @@ export function armarResumen(ficha: FichaCC, empresa: string, desde: string, has
     // Pendientes a la fecha "hasta": deudas del período o anteriores que siguen abiertas.
     pendientes: hastaFin
       .filter((m) => m.clase === "documento" && m.tipo !== "nota_credito" && m.pendiente > 0)
-      .map((m) => ({ fecha: m.fecha, detalle: etiqueta(m), importe: m.importe, pendiente: m.pendiente })),
+      .map((m) => ({ fecha: m.fecha, detalle: etiqueta(m), importe: m.importe, pendiente: m.pendiente, dias: diasEntre(m.fecha, hasta) })),
   };
 }
 
-export function escapar(t: string): string {
-  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-const leyenda = (s: number) => (s > 0 ? "Saldo a su cargo" : s < 0 ? "Saldo a su favor" : "Saldo");
-
-/** Documento HTML completo, listo para imprimir o guardar como PDF (A4). */
-export function htmlResumen(d: DatosResumen): string {
-  const e = escapar;
-  const filas = d.movimientos.map((m) => `
-      <tr>
-        <td class="fecha">${e(fechaCorta(m.fecha))}</td>
-        <td>${e(m.detalle)}${m.notas.map((n) => `<div class="nota">${e(n)}</div>`).join("")}</td>
-        <td class="num">${m.debe ? e(dinero(m.debe)) : ""}</td>
-        <td class="num">${m.haber ? e(dinero(m.haber)) : ""}</td>
-        <td class="num">${e(dinero(m.saldo))}</td>
-      </tr>`).join("");
-  const pend = d.pendientes.map((p) => `
-      <tr><td class="fecha">${e(fechaCorta(p.fecha))}</td><td>${e(p.detalle)}</td>
-        <td class="num">${e(dinero(p.importe))}</td><td class="num">${e(dinero(p.pendiente))}</td></tr>`).join("");
-  return `<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8">
-<title>Resumen de cuenta - ${e(d.cuenta)} - ${e(fechaCorta(d.hasta))}</title>
-<style>
+const ESTILOS = `
   @page { size: A4; margin: 16mm 14mm; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Arial, Helvetica, sans-serif; font-size: 11.5pt; color: #0f172a; }
@@ -98,7 +92,31 @@ export function htmlResumen(d: DatosResumen): string {
   .anterior td { font-style: italic; color: #475569; }
   .vacio { color: #64748b; font-style: italic; }
   footer { margin-top: 18px; font-size: 9pt; color: #64748b; }
-</style></head>
+`;
+
+export function escapar(t: string): string {
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+const leyenda = (s: number) => (s > 0 ? "Saldo a su cargo" : s < 0 ? "Saldo a su favor" : "Saldo");
+
+/** Documento HTML completo, listo para imprimir o guardar como PDF (A4). */
+export function htmlResumen(d: DatosResumen): string {
+  const e = escapar;
+  const filas = d.movimientos.map((m) => `
+      <tr>
+        <td class="fecha">${e(fechaCorta(m.fecha))}</td>
+        <td>${e(m.detalle)}${m.notas.map((n) => `<div class="nota">${e(n)}</div>`).join("")}</td>
+        <td class="num">${m.debe ? e(dinero(m.debe)) : ""}</td>
+        <td class="num">${m.haber ? e(dinero(m.haber)) : ""}</td>
+        <td class="num">${e(dinero(m.saldo))}</td>
+      </tr>`).join("");
+  const pend = d.pendientes.map((p) => `
+      <tr><td class="fecha">${e(fechaCorta(p.fecha))}</td><td>${e(p.detalle)}</td>
+        <td class="num">${e(dinero(p.importe))}</td><td class="num">${e(dinero(p.pendiente))}</td><td class="num">${p.dias}</td></tr>`).join("");
+  return `<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Resumen de cuenta - ${e(d.cuenta)} - ${e(fechaCorta(d.hasta))}</title>
+<style>${ESTILOS}</style></head>
 <body>
   <header>
     <div><h1>Resumen de cuenta</h1><div class="empresa">${e(d.empresa)}</div></div>
@@ -107,7 +125,7 @@ export function htmlResumen(d: DatosResumen): string {
   <div class="cuenta"><strong>${e(d.cuenta)}</strong>${d.cuit ? ` &nbsp;·&nbsp; CUIT ${e(d.cuit)}` : ""}</div>
   <div class="saldo"><span>${leyenda(d.saldoFinal)} al ${e(fechaCorta(d.hasta))}</span><strong>${e(dinero(Math.abs(d.saldoFinal)))}</strong></div>
   <h2>Comprobantes pendientes</h2>
-  ${d.pendientes.length ? `<table><thead><tr><th>Fecha</th><th>Comprobante</th><th class="num">Importe</th><th class="num">Pendiente</th></tr></thead><tbody>${pend}</tbody></table>`
+  ${d.pendientes.length ? `<table><thead><tr><th>Fecha</th><th>Comprobante</th><th class="num">Importe</th><th class="num">Pendiente</th><th class="num">Días</th></tr></thead><tbody>${pend}</tbody></table>`
     : `<p class="vacio">No hay comprobantes pendientes.</p>`}
   <h2>Movimientos del período</h2>
   <table><thead><tr><th>Fecha</th><th>Detalle</th><th class="num">Debe</th><th class="num">Haber</th><th class="num">Saldo</th></tr></thead>
@@ -116,16 +134,74 @@ export function htmlResumen(d: DatosResumen): string {
       ${filas || `<tr><td></td><td class="vacio">Sin movimientos en el período.</td><td></td><td></td><td></td></tr>`}
     </tbody></table>
   <footer>Debe: importes a su cargo (facturas, notas de débito). Haber: pagos y créditos a su favor.
-    Saldo positivo: a su cargo; negativo: a su favor. Ante cualquier diferencia, comuníquese con nosotros.</footer>
+    Saldo positivo: a su cargo; negativo: a su favor. Ante cualquier diferencia, comuníquese con nosotros.<br>Emitido por OPTIMA.</footer>
 </body></html>`;
 }
 
 /** Abre el resumen en una ventana nueva y muestra el diálogo de impresión ("Guardar como PDF"). */
 export function abrirResumen(d: DatosResumen): boolean {
-  const ventana = window.open("", "_blank");
+  return abrirParaImprimir(htmlResumen(d));
+}
+
+const MEDIOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", cheque: "Cheque", echeq: "Echeq",
+  tarjeta: "Tarjeta", especie: "En especie", compensacion: "Compensación", no_registrado: "Medio no registrado" };
+
+/** Recibo (cobro) u orden de pago (pago) en HTML imprimible. */
+export function htmlRecibo(p: PagoDetalle, empresa: string, emitido = new Date().toISOString().slice(0, 10)): string {
+  const e = escapar;
+  const titulo = p.sentido === "pago" ? "Orden de pago" : "Recibo";
+  const numero = p.importado ? (p.numero ? String(p.numero) : "") : numeroComprobante(p.sentido, p.numero);
+  const medios = p.medios.map((m) => {
+    const datos = [m.sucursal, m.referencia ? (m.medio === "transferencia" ? `Op. ${m.referencia}` : `Nº ${m.referencia}`) : null,
+      m.detalle, m.fechaPago ? `Fecha de pago ${fechaCorta(m.fechaPago)}` : null].filter(Boolean).join(" · ");
+    return `<tr><td>${e(MEDIOS[m.medio] ?? m.medio)}</td><td>${e(datos)}</td><td class="num">${e(dinero(m.importe))}</td></tr>`;
+  }).join("");
+  const vigentes = p.aplicaciones.filter((a) => a.vigente);
+  const apls = vigentes.map((a) => `<tr><td class="fecha">${e(fechaCorta(a.fecha))}</td><td>${e(`${TIPOS_CC[a.tipo] ?? a.tipo}${a.numero ? ` ${a.numero}` : ""}`)}</td>
+      <td class="num">${e(dinero(a.importe))}</td></tr>`).join("");
+  const aplicado = vigentes.reduce((s, a) => s + a.importe, 0);
+  const texto = p.sentido === "pago" ? "Entregamos a" : "Recibimos de";
+  return `<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>${e(titulo)} ${e(numero)} - ${e(p.cuenta)}</title>
+<style>${ESTILOS}
+  .anulado { position: fixed; top: 38%; left: 0; right: 0; text-align: center; font-size: 72pt; font-weight: bold; color: rgba(185, 28, 28, .18); transform: rotate(-20deg); }
+  .motivo { margin: 10px 0; padding: 8px 10px; border: 1.5px solid #b91c1c; color: #b91c1c; border-radius: 8px; }
+  .firma { margin-top: 48px; display: flex; justify-content: flex-end; }
+  .firma div { width: 220px; border-top: 1px solid #0f172a; text-align: center; padding-top: 4px; font-size: 10pt; }
+</style></head>
+<body>
+  ${p.estado === "anulado" ? `<div class="anulado">ANULADO</div>` : ""}
+  <header>
+    <div><h1>${e(titulo)}${numero ? ` ${e(numero)}` : ""}</h1><div class="empresa">${e(empresa)}</div></div>
+    <div class="meta">Fecha: ${e(fechaCorta(p.fecha))}<br>Emitido: ${e(fechaCorta(emitido))}</div>
+  </header>
+  ${p.anulado ? `<div class="motivo">ANULADO el ${e(fechaCorta((p.anulado.en ?? "").slice(0, 10)))} por ${e(p.anulado.por ?? "")}. Motivo: ${e(p.anulado.motivo ?? "")}</div>` : ""}
+  <div class="cuenta">${texto}: <strong>${e(p.cuenta)}</strong>${p.cuit ? ` &nbsp;·&nbsp; CUIT ${e(p.cuit)}` : ""}</div>
+  <div class="saldo"><span>Total</span><strong>${e(dinero(p.total))}</strong></div>
+  <h2>Medios</h2>
+  <table><thead><tr><th>Medio</th><th>Datos</th><th class="num">Importe</th></tr></thead><tbody>${medios}</tbody></table>
+  <h2>Comprobantes que cancela</h2>
+  ${vigentes.length ? `<table><thead><tr><th>Fecha</th><th>Comprobante</th><th class="num">Importe aplicado</th></tr></thead><tbody>${apls}</tbody></table>`
+    : `<p class="vacio">No se aplicó a comprobantes: queda como saldo a favor.</p>`}
+  ${p.total - aplicado > 0 && vigentes.length ? `<p>Saldo a favor sin aplicar: <strong>${e(dinero(p.total - aplicado))}</strong></p>` : ""}
+  <p>Saldo de la cuenta después de este ${p.sentido === "pago" ? "pago" : "cobro"}:
+    <strong>${e(dinero(Math.abs(p.saldoResultante)))}</strong> ${p.saldoResultante > 0 ? "(a su cargo)" : p.saldoResultante < 0 ? "(a su favor)" : ""}</p>
+  <div class="firma"><div>Firma y aclaración</div></div>
+  <footer>Emitido por OPTIMA.</footer>
+</body></html>`;
+}
+
+/** Imprime el recibo en una ventana ya abierta en el clic (evita el bloqueo de ventanas emergentes). */
+export function abrirRecibo(p: PagoDetalle, empresa: string, ventana: Window | null = null): boolean {
+  return abrirParaImprimir(htmlRecibo(p, empresa), ventana);
+}
+
+function abrirParaImprimir(html: string, ventanaAbierta: Window | null = null): boolean {
+  const ventana = ventanaAbierta ?? window.open("", "_blank");
   if (!ventana) return false;
   ventana.document.open();
-  ventana.document.write(htmlResumen(d));
+  ventana.document.write(html);
   ventana.document.close();
   ventana.focus();
   setTimeout(() => ventana.print(), 300);

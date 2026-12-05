@@ -6,7 +6,7 @@ export type CuentaCC = {
   aRevisar: MotivoRevision;
 };
 export type MotivoRevision = "pago_sin_factura" | "cobro_sin_factura" | null;
-export type PermisosCC = { verSocios: boolean; puedeExportar: boolean; puedeCargar?: boolean };
+export type PermisosCC = { verSocios: boolean; puedeExportar: boolean; puedeCargar?: boolean; puedeAnular?: boolean };
 export type ListaCC = {
   cuentas: CuentaCC[];
   totales: { teDeben: number; debes: number; aRevisar: number; cuentasARevisar: number };
@@ -29,6 +29,7 @@ export const LARGO_MAXIMO_OBSERVACION = 1000;
 export type FichaCC = {
   cuenta: { id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean };
   saldo: number; aRevisar: MotivoRevision; movimientos: MovimientoCC[]; permisos: PermisosCC;
+  sucursales?: string[];
 };
 
 /** Error con el código del servidor, para mostrar "en preparación" distinto de un error real. */
@@ -71,6 +72,47 @@ export const editarObservacion = (o: ObservacionCC, texto: string, visibleClient
   enviar<{ observacion: ObservacionCC }>(URL_OBS, { accion: "editar", observacion: o.id, version: o.version, texto, visibleCliente });
 export const eliminarObservacion = (o: ObservacionCC) =>
   enviar<{ observacion: ObservacionCC }>(URL_OBS, { accion: "eliminar", observacion: o.id, version: o.version });
+
+// ---------------------------------------------------------------- cobros y pagos
+export type MedioCarga =
+  | { medio: "efectivo"; importe: number; sucursal: string }
+  | { medio: "transferencia"; importe: number; operacion: string | null }
+  | { medio: "cheque" | "echeq"; importe: number; numero: string; banco: string; librador?: string; fechaPago?: string }
+  | { medio: "tarjeta"; importe: number }
+  | { medio: "especie"; importe: number; detalle: string };
+export type AplicacionCarga = { documento: string; importe: number };
+export type ResultadoPago = { pago: string; numero: number | null; sentido: "cobro" | "pago"; total: number; aplicado: number; aFavor: number };
+export type PagoDetalle = {
+  id: string; cuentaId: string; cuenta: string; cuit: string | null; rol: string; sentido: "cobro" | "pago"; numero: number | null;
+  fecha: string; total: number; estado: string; observacion: string | null; importado: boolean; creadoPor: string;
+  anulado: { por: string | null; en: string | null; motivo: string | null } | null; saldoResultante: number;
+  medios: Array<{ medio: string; importe: number; sucursal: string | null; referencia: string | null; detalle: string | null;
+    fechaPago: string | null; estadoEcheq: string | null }>;
+  aplicaciones: Array<{ tipo: string; numero: string | null; fecha: string; importe: number; vigente: boolean }>;
+};
+const URL_PAGO = "/api/cuentas-corrientes?vista=cc-pago";
+export const registrarPago = (cuerpo: { cuenta: string; sentido: "cobro" | "pago"; fecha: string; medios: MedioCarga[];
+  aplicaciones: AplicacionCarga[]; observacion: string | null }) => enviar<ResultadoPago>(URL_PAGO, { accion: "registrar", ...cuerpo });
+export const aplicarSaldo = (pago: string, aplicaciones: AplicacionCarga[]) => enviar<ResultadoPago>(URL_PAGO, { accion: "aplicar", pago, aplicaciones });
+export const anularPago = (pago: string, motivo: string) => enviar<ResultadoPago>(URL_PAGO, { accion: "anular", pago, motivo });
+export const obtenerPago = (id: string) => pedir<{ pago: PagoDetalle }>(`/api/cuentas-corrientes?vista=cc-pago&pago=${encodeURIComponent(id)}`);
+
+/** "REC-000012" para cobros, "OP-000012" para pagos (órdenes de pago). */
+export const numeroComprobante = (sentido: string, numero: number | string | null) =>
+  numero == null || numero === "" ? "" : `${sentido === "pago" ? "OP" : "REC"}-${String(numero).padStart(6, "0")}`;
+
+/** Convierte lo que escribe la persona ("1.234,56", "1234,5", "1234.56", "$ 1.000") a centavos. null si no es válido. */
+export function aCentavos(texto: string): number | null {
+  let t = texto.replace(/[\s$]/g, "");
+  if (!t) return null;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  else if (!/^\d+\.\d{1,2}$/.test(t)) t = t.replace(/\./g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const c = Math.round(Number(t) * 100);
+  return Number.isSafeInteger(c) && c > 0 ? c : null;
+}
+/** Centavos → texto editable "1234,56". */
+export const aTextoPesos = (c: number) => (c / 100).toFixed(2).replace(".", ",");
 
 export const obtenerCuentasCC = () => pedir<ListaCC>("/api/cuentas-corrientes?vista=cc-cuentas");
 export const obtenerFichaCC = (id: string) =>

@@ -49,7 +49,7 @@ const pesos = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS
 export const dinero = (centavos: number) => pesos.format(centavos / 100);
 export const fechaCorta = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "—");
 
-export const ROLES_CC: Record<string, string> = { cliente: "Cliente", proveedor: "Proveedor", socio: "Socio", otro: "Otro" };
+export const ROLES_CC: Record<string, string> = { cliente: "Cliente", proveedor: "Proveedor", socio: "Socio", vinculada: "Vinculada" };
 export const TIPOS_CC: Record<string, string> = {
   factura_emitida: "Factura emitida", remito_emitido: "Remito emitido", factura_recibida: "Factura recibida",
   remito_recibido: "Remito recibido", comprobante_recibido: "Comprobante", nota_credito: "Nota de crédito",

@@ -173,3 +173,15 @@ test("pool: valida configuración y rol de solo lectura", () => {
   assert.equal(rolLecturaCCValido([{ ...fila, select_cc_echeqs: false }], "optima_prod_reader"), false, "tiene que leer todo");
   assert.equal(rolLecturaCCValido([fila], "otro_rol"), false);
 });
+
+test("préstamos cuentan como pendientes; en cuentas de socio no se marca nada pendiente", () => {
+  const filas = [
+    { clase: "documento", id: "p1", tipo: "prestamo_recibido", fecha: "2026-01-01", efecto: -1, importe: "500000", aplicado: "100000" },
+    { clase: "documento", id: "f1", tipo: "factura_recibida", fecha: "2026-01-02", efecto: -1, importe: "20000", aplicado: "0" },
+  ];
+  const normal = armarMovimientos(filas, []);
+  assert.deepEqual(normal.map((m) => m.pendiente), [400000, 20000]);
+  const socio = armarMovimientos(filas, [], true);
+  assert.deepEqual(socio.map((m) => m.pendiente), [0, 0]);
+  assert.equal(socio.at(-1)!.saldo, -520000, "el saldo del socio no cambia");
+});

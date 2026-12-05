@@ -23,8 +23,12 @@ export type DependenciasCC = Readonly<{
 }>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Documentos que generan una deuda a cancelar (en cualquiera de los dos sentidos).
+// Los préstamos también: se cancelan con pagos. En cuentas de SOCIO no se marcan pendientes
+// porque sus deudas se compensan entre sí y no se aplican una por una.
 const TIPOS_DEUDA = ["factura_emitida", "remito_emitido", "factura_recibida", "remito_recibido",
-  "comprobante_recibido", "nota_debito", "gasto_por_cuenta", "saldo_inicial"];
+  "comprobante_recibido", "nota_debito", "gasto_por_cuenta", "saldo_inicial",
+  "prestamo_otorgado", "prestamo_recibido"];
 
 const entero = (v: unknown): number => {
   const n = Number(v ?? 0);
@@ -61,7 +65,7 @@ SELECT c.id, t.nombre, t.cuit, c.rol, c.compensable, c.tercero_id,
    + coalesce((SELECT sum(efecto * tot) FROM pagos WHERE pagos.cuenta_id = c.id), 0))::bigint AS saldo,
   (SELECT count(*) FROM docs WHERE docs.cuenta_id = c.id AND c.rol <> 'socio'
      AND docs.tipo = ANY($2::text[]) AND docs.imp > docs.aplicado) AS pendientes,
-  (SELECT coalesce(sum(docs.imp - docs.aplicado), 0) FROM docs WHERE docs.cuenta_id = c.id AND c.rol <> 'socio'
+  (SELECT coalesce(sum(docs.efecto * (docs.imp - docs.aplicado)), 0) FROM docs WHERE docs.cuenta_id = c.id AND c.rol <> 'socio'
      AND docs.tipo = ANY($2::text[]) AND docs.imp > docs.aplicado)::bigint AS importe_pendiente,
   (SELECT min(fecha) FROM docs WHERE docs.cuenta_id = c.id AND c.rol <> 'socio'
      AND docs.tipo = ANY($2::text[]) AND docs.imp > docs.aplicado) AS mas_viejo,
@@ -138,6 +142,7 @@ export type MovimientoFicha = {
 /** Ordena por fecha, calcula el saldo acumulado y enlaza cada aplicación con su contraparte. */
 export function armarMovimientos(
   filas: readonly Record<string, unknown>[], aplicaciones: readonly Record<string, unknown>[],
+  esSocio = false,
 ): MovimientoFicha[] {
   const porDoc = new Map<string, Array<{ id: string; importe: number }>>();
   const porOrigen = new Map<string, Array<{ id: string; importe: number }>>();
@@ -160,7 +165,8 @@ export function armarMovimientos(
       enEspera: f.en_espera === true, motivoEspera: texto(f.motivo_espera), importado: f.origen === "importado",
       medios: texto(f.medios), aplicado,
       // Pendiente: en una deuda, lo que falta cancelar; en un pago o nota de crédito, lo que sobra sin aplicar.
-      pendiente: esDeuda || clase === "pago" || tipo === "nota_credito" ? Math.max(importe - aplicado, 0) : 0,
+      pendiente: !esSocio && (esDeuda || clase === "pago" || tipo === "nota_credito")
+        ? Math.max(importe - aplicado, 0) : 0,
       aplicaciones: (clase === "documento" && tipo !== "nota_credito" ? porDoc.get(id) : porOrigen.get(id)) ?? [],
     };
   });
@@ -221,7 +227,7 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
         return { cuenta, movs, apls };
       });
       if (!r) return res.status(404).json({ ok: false, error: "No se encontró la cuenta" });
-      const movimientos = armarMovimientos(r.movs, r.apls);
+      const movimientos = armarMovimientos(r.movs, r.apls, String(r.cuenta.rol) === "socio");
       return res.status(200).json({
         ok: true,
         cuenta: { id: String(r.cuenta.id), nombre: String(r.cuenta.nombre), cuit: texto(r.cuenta.cuit),

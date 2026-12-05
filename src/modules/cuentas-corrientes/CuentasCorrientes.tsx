@@ -60,7 +60,7 @@ export default function CuentasCorrientes({ usuario }: Props) {
 
   function exportarLista() {
     descargar("cuentas-corrientes.csv", aCSV([
-      ["Cuenta", "CUIT", "Tipo", "Saldo", "Situación", "Comprobantes pendientes", "Importe pendiente", "Más viejo", "Pagos sin aplicar"],
+      ["Cuenta", "CUIT", "Tipo", "Saldo", "Situación", "Comprobantes pendientes", "Pendiente neto", "Más viejo", "Pagos sin aplicar"],
       ...visibles.map((c) => [c.nombre, c.cuit, ROLES_CC[c.rol] ?? c.rol, c.saldo, leyendaSaldo(c.saldo),
         String(c.pendientes), c.importePendiente, fechaCorta(c.masViejo), c.sinAplicar]),
     ]));

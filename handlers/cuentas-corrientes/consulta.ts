@@ -110,7 +110,17 @@ FROM optima_operativo.cc_aplicaciones a WHERE a.cuenta_id = $1 AND a.estado = 'v
 export type CuentaListada = {
   id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean; terceroId: string;
   saldo: number; pendientes: number; importePendiente: number; masViejo: string | null; sinAplicar: number;
+  /** "pago_sin_factura" | "cobro_sin_factura" | null: saldo al revés de lo esperable para el rol. */
+  aRevisar: "pago_sin_factura" | "cobro_sin_factura" | null;
 };
+
+/** Un proveedor "a favor nuestro" o un cliente "a favor suyo" casi siempre significa
+ *  un pago/cobro sin su factura vinculada: no es una deuda real, es algo a revisar. */
+export function motivoRevision(rol: string, saldo: number): CuentaListada["aRevisar"] {
+  if (rol === "proveedor" && saldo > 0) return "pago_sin_factura";
+  if (rol === "cliente" && saldo < 0) return "cobro_sin_factura";
+  return null;
+}
 
 export function armarCuentas(filas: readonly Record<string, unknown>[]): CuentaListada[] {
   return filas.map((f) => ({
@@ -118,17 +128,20 @@ export function armarCuentas(filas: readonly Record<string, unknown>[]): CuentaL
     compensable: f.compensable === true, terceroId: String(f.tercero_id),
     saldo: entero(f.saldo), pendientes: entero(f.pendientes), importePendiente: entero(f.importe_pendiente),
     masViejo: fecha(f.mas_viejo), sinAplicar: entero(f.sin_aplicar),
+    aRevisar: motivoRevision(String(f.rol), entero(f.saldo)),
   }));
 }
 
-/** Totales: lo que te deben (saldos positivos) y lo que debés (negativos), sin mezclar socios. */
+/** Totales: lo que te deben (saldos positivos) y lo que debés (negativos), sin socios.
+ *  Las cuentas "a revisar" (pagos/cobros sin factura) van aparte: no son deudas reales. */
 export function totalizar(cuentas: readonly CuentaListada[]) {
-  let teDeben = 0, debes = 0;
+  let teDeben = 0, debes = 0, aRevisar = 0, cuentasARevisar = 0;
   for (const c of cuentas) {
     if (c.rol === "socio") continue;
+    if (c.aRevisar) { aRevisar += Math.abs(c.saldo); cuentasARevisar++; continue; }
     if (c.saldo > 0) teDeben += c.saldo; else debes -= c.saldo;
   }
-  return { teDeben, debes };
+  return { teDeben, debes, aRevisar, cuentasARevisar };
 }
 
 export type MovimientoFicha = {
@@ -232,6 +245,7 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
         ok: true,
         cuenta: { id: String(r.cuenta.id), nombre: String(r.cuenta.nombre), cuit: texto(r.cuenta.cuit),
           rol: String(r.cuenta.rol), compensable: r.cuenta.compensable === true },
+        aRevisar: motivoRevision(String(r.cuenta.rol), movimientos.length ? movimientos[movimientos.length - 1].saldo : 0),
         saldo: movimientos.length ? movimientos[movimientos.length - 1].saldo : 0,
         movimientos, permisos: { verSocios, puedeExportar },
       });

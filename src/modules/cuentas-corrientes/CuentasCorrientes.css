@@ -1,8 +1,10 @@
 /* Cuentas Corrientes — complementa las clases adm- de Administración. */
-.cc-resumen { grid-template-columns: repeat(3, 1fr); }
+.cc-resumen { grid-template-columns: repeat(4, 1fr); }
 .cc-monto { color: var(--optima-blue); }
 .cc-monto-positivo { color: #15803d !important; }
 .cc-monto-negativo { color: #b91c1c !important; }
+.cc-monto-revisar { color: #b45309 !important; }
+.cc-aviso-revisar { padding: 12px 16px; border-radius: 14px; background: #fef3c7; color: #92400e; font-weight: 600; font-size: 14px; }
 
 .cc-lista { display: flex; flex-direction: column; gap: 8px; }
 .cc-fila { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) auto; align-items: center; gap: 12px; width: 100%;

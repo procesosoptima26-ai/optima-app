@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   aCSV, descargar, dinero, ErrorCC, fechaCorta, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
-  ROLES_CC, TIPOS_CC, type CuentaCC, type FichaCC, type ListaCC,
+  ROLES_CC, TIPOS_CC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
 import "../administracion/Administracion.css";
 import "./CuentasCorrientes.css";
 
 type Props = { usuario: { empresa: string } };
-type Filtro = "todas" | "cliente" | "proveedor" | "socio" | "conSaldo";
+type Filtro = "todas" | "cliente" | "proveedor" | "socio" | "conSaldo" | "aRevisar";
 
-function claseSaldo(saldo: number) {
+function claseSaldo(saldo: number, aRevisar: MotivoRevision = null) {
+  if (aRevisar) return "cc-monto cc-monto-revisar";
   return saldo > 0 ? "cc-monto cc-monto-positivo" : saldo < 0 ? "cc-monto cc-monto-negativo" : "cc-monto";
 }
 
@@ -48,7 +49,8 @@ export default function CuentasCorrientes({ usuario }: Props) {
     if (!lista) return [];
     const texto = busqueda.trim().toLowerCase();
     return lista.cuentas.filter((c) =>
-      (filtro === "todas" || (filtro === "conSaldo" ? c.saldo !== 0 || c.pendientes > 0 : c.rol === filtro)) &&
+      (filtro === "todas" || (filtro === "conSaldo" ? c.saldo !== 0 || c.pendientes > 0
+        : filtro === "aRevisar" ? c.aRevisar !== null : c.rol === filtro)) &&
       (!texto || `${c.nombre} ${c.cuit ?? ""}`.toLowerCase().includes(texto)));
   }, [lista, filtro, busqueda]);
 
@@ -56,12 +58,13 @@ export default function CuentasCorrientes({ usuario }: Props) {
     { id: "conSaldo", etiqueta: "Con saldo" }, { id: "todas", etiqueta: "Todas" },
     { id: "cliente", etiqueta: "Clientes" }, { id: "proveedor", etiqueta: "Proveedores" },
     ...(lista?.permisos.verSocios ? [{ id: "socio" as Filtro, etiqueta: "Socios" }] : []),
+    ...(lista?.totales.cuentasARevisar ? [{ id: "aRevisar" as Filtro, etiqueta: `A revisar (${lista.totales.cuentasARevisar})` }] : []),
   ];
 
   function exportarLista() {
     descargar("cuentas-corrientes.csv", aCSV([
       ["Cuenta", "CUIT", "Tipo", "Saldo", "Situación", "Comprobantes pendientes", "Pendiente neto", "Más viejo", "Pagos sin aplicar"],
-      ...visibles.map((c) => [c.nombre, c.cuit, ROLES_CC[c.rol] ?? c.rol, c.saldo, leyendaSaldo(c.saldo),
+      ...visibles.map((c) => [c.nombre, c.cuit, ROLES_CC[c.rol] ?? c.rol, c.saldo, leyendaSaldo(c.saldo, c.aRevisar),
         String(c.pendientes), c.importePendiente, fechaCorta(c.masViejo), c.sinAplicar]),
     ]));
   }
@@ -94,6 +97,7 @@ export default function CuentasCorrientes({ usuario }: Props) {
           <section className="adm-summary-grid cc-resumen">
             <article className="adm-summary-card"><span>Te deben</span><strong className="cc-monto-positivo">{dinero(lista.totales.teDeben)}</strong><p>Suma de cuentas a tu favor (sin socios).</p></article>
             <article className="adm-summary-card"><span>Debés</span><strong className="cc-monto-negativo">{dinero(lista.totales.debes)}</strong><p>Suma de cuentas en contra (sin socios).</p></article>
+            <article className="adm-summary-card"><span>A revisar</span><strong className="cc-monto-revisar">{dinero(lista.totales.aRevisar)}</strong><p>{lista.totales.cuentasARevisar} cuenta{lista.totales.cuentasARevisar === 1 ? "" : "s"} con pagos o cobros sin factura vinculada.</p></article>
             <article className="adm-summary-card"><span>Cuentas con saldo</span><strong>{lista.cuentas.filter((c) => c.saldo !== 0).length}</strong><p>De {lista.cuentas.length} cuentas activas.</p></article>
           </section>
 
@@ -137,8 +141,8 @@ function FilaCuenta({ cuenta: c, onAbrir }: { cuenta: CuentaCC; onAbrir: () => v
         {c.sinAplicar > 0 && <span>{dinero(c.sinAplicar)} sin aplicar</span>}
       </div>
       <div className="cc-fila-saldo">
-        <small>{leyendaSaldo(c.saldo)}</small>
-        <strong className={claseSaldo(c.saldo)}>{dinero(Math.abs(c.saldo))}</strong>
+        <small>{leyendaSaldo(c.saldo, c.aRevisar)}</small>
+        <strong className={claseSaldo(c.saldo, c.aRevisar)}>{dinero(Math.abs(c.saldo))}</strong>
       </div>
     </button>
   );
@@ -183,10 +187,18 @@ function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
           <p>{ficha.cuenta.cuit ? `CUIT ${ficha.cuenta.cuit}` : "Sin CUIT cargado"}</p>
         </div>
         <div className="cc-fila-saldo">
-          <small>{leyendaSaldo(ficha.saldo)}</small>
-          <strong className={claseSaldo(ficha.saldo)}>{dinero(Math.abs(ficha.saldo))}</strong>
+          <small>{leyendaSaldo(ficha.saldo, ficha.aRevisar)}</small>
+          <strong className={claseSaldo(ficha.saldo, ficha.aRevisar)}>{dinero(Math.abs(ficha.saldo))}</strong>
         </div>
       </section>
+
+      {ficha.aRevisar && (
+        <div className="cc-aviso-revisar">
+          {ficha.aRevisar === "pago_sin_factura"
+            ? "Hay pagos a este proveedor sin factura vinculada. Revisá si falta cargar o vincular la factura: no es una deuda del proveedor."
+            : "Hay cobros de este cliente sin factura vinculada. Revisá si falta cargar o vincular la factura: no es una deuda con el cliente."}
+        </div>
+      )}
 
       {pendientes.length > 0 && (
         <section className="adm-card">

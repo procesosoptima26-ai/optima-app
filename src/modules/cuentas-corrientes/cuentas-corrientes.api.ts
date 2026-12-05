@@ -3,9 +3,15 @@
 export type CuentaCC = {
   id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean; terceroId: string;
   saldo: number; pendientes: number; importePendiente: number; masViejo: string | null; sinAplicar: number;
+  aRevisar: MotivoRevision;
 };
+export type MotivoRevision = "pago_sin_factura" | "cobro_sin_factura" | null;
 export type PermisosCC = { verSocios: boolean; puedeExportar: boolean };
-export type ListaCC = { cuentas: CuentaCC[]; totales: { teDeben: number; debes: number }; permisos: PermisosCC };
+export type ListaCC = {
+  cuentas: CuentaCC[];
+  totales: { teDeben: number; debes: number; aRevisar: number; cuentasARevisar: number };
+  permisos: PermisosCC;
+};
 
 export type MovimientoCC = {
   clase: "documento" | "pago"; id: string; tipo: string; numero: string | null; fecha: string;
@@ -16,7 +22,7 @@ export type MovimientoCC = {
 };
 export type FichaCC = {
   cuenta: { id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean };
-  saldo: number; movimientos: MovimientoCC[]; permisos: PermisosCC;
+  saldo: number; aRevisar: MotivoRevision; movimientos: MovimientoCC[]; permisos: PermisosCC;
 };
 
 /** Error con el código del servidor, para mostrar "en preparación" distinto de un error real. */
@@ -58,7 +64,9 @@ export const TIPOS_CC: Record<string, string> = {
 };
 
 /** Texto del saldo desde el punto de vista de la empresa (positivo = nos deben). */
-export function leyendaSaldo(saldo: number): string {
+export function leyendaSaldo(saldo: number, aRevisar: MotivoRevision = null): string {
+  if (aRevisar === "pago_sin_factura") return "Pago sin factura";
+  if (aRevisar === "cobro_sin_factura") return "Cobro sin factura";
   if (saldo > 0) return "Te debe";
   if (saldo < 0) return "Le debés";
   return "Al día";

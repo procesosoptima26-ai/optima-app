@@ -84,8 +84,14 @@
     }
     function pedir(cuerpo) {
       return fetch('/api/cuentas-corrientes?vista=cc-firma-remota', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cuerpo), credentials: 'omit', cache: 'no-store' })
-        .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'No se pudo conectar. Probá de nuevo.' }; }); })
+        body: JSON.stringify(cuerpo), credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (d) {
+            // Solo se muestran mensajes de OPTIMA (texto). Cualquier otra respuesta → mensaje genérico.
+            if (d && d.ok === true) return d;
+            return { ok: false, error: d && typeof d.error === 'string' ? d.error : 'No se pudo abrir el comprobante (' + r.status + '). Probá de nuevo en un rato.' };
+          });
+        })
         .catch(function () { return { ok: false, error: 'No se pudo conectar. Revisá tu conexión y probá de nuevo.' }; });
     }
 

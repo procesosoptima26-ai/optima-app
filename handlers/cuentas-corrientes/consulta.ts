@@ -16,6 +16,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import type { ConexionPgNode183, PoolPgNode183 } from "../../core/adaptador-pg-node-12c183.js";
 import { esIdEmpresaEstable } from "../../lib/empresa-estable.js";
 import { armarObservacion, type ObservacionPublica } from "./observaciones.js";
+import { leerFirmaVerificada } from "./firmas.js";
 
 type Autorizado = { sucursales?: readonly string[]; contexto: { permisos: readonly string[]; empresa: { idEstable?: string } } } | null;
 export type DependenciasCC = Readonly<{
@@ -89,7 +90,7 @@ SELECT 'documento' AS clase, d.id, d.tipo, d.numero, d.fecha, d.efecto, round(d.
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.estado = 'vigente' AND CASE WHEN d.tipo = 'nota_credito'
               THEN a.nota_credito_id = d.id ELSE a.documento_id = d.id END), 0)::bigint AS aplicado,
-  d.creado_en
+  d.creado_en, false AS firmado
 FROM optima_operativo.cc_documentos d WHERE d.cuenta_id = $1 AND d.estado = 'confirmado'
 UNION ALL
 SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total * 100)::bigint,
@@ -98,7 +99,7 @@ SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total
   (SELECT string_agg(DISTINCT m.medio, ', ' ORDER BY m.medio) FROM optima_operativo.cc_pago_medios m WHERE m.pago_id = p.id),
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.pago_id = p.id AND a.estado = 'vigente'), 0)::bigint,
-  p.creado_en
+  p.creado_en, EXISTS (SELECT 1 FROM optima_operativo.cc_firmas f WHERE f.pago_id = p.id)
 FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'confirmado'
 ORDER BY fecha, creado_en, id`;
 
@@ -215,6 +216,7 @@ export type MovimientoFicha = {
   importado: boolean; medios: string | null; aplicado: number; pendiente: number;
   aplicaciones: Array<{ id: string; importe: number }>;
   observaciones: ObservacionPublica[];
+  firmado: boolean;
 };
 
 /** Ordena por fecha, calcula el saldo acumulado y enlaza cada aplicación con su contraparte. */
@@ -253,6 +255,7 @@ export function armarMovimientos(
         ? Math.max(importe - aplicado, 0) : 0,
       aplicaciones: (clase === "documento" && tipo !== "nota_credito" ? porDoc.get(id) : porOrigen.get(id)) ?? [],
       observaciones: obsPorMovimiento.get(id) ?? [],
+      firmado: f.firmado === true,
     };
   });
 }
@@ -335,10 +338,11 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
         const medios = (await c.query(SQL_PAGO_MEDIOS, [id])).rows;
         const apls = (await c.query(SQL_PAGO_APLICACIONES, [id])).rows;
         const saldo = (await c.query(SQL_SALDO_HASTA, [String(pago.cuenta_id), id])).rows[0];
-        return { pago, medios, apls, saldo };
+        const firma = await leerFirmaVerificada(c, id);
+        return { pago, medios, apls, saldo, firma };
       });
       if (!r) return res.status(404).json({ ok: false, error: "No se encontró el pago" });
-      return res.status(200).json({ ok: true, pago: armarPago(r.pago, r.medios, r.apls, r.saldo) });
+      return res.status(200).json({ ok: true, pago: { ...armarPago(r.pago, r.medios, r.apls, r.saldo), firma: r.firma } });
     }
     return res.status(400).json({ ok: false, error: "Vista no válida" });
   } catch (error) {

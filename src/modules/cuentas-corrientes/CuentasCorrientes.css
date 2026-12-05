@@ -74,6 +74,10 @@
 .cc-guardado { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 14px; background: #dcfce7; color: #166534; }
 .cc-acciones-pago { margin: 4px 0 0; }
 .cc-link-peligro { color: #b91c1c; }
+.cc-pad { display: flex; flex-direction: column; gap: 10px; }
+.cc-pad-lienzo { width: 100%; max-width: 600px; height: 200px; border: 2px dashed var(--optima-border); border-radius: 14px;
+  background: #fff; touch-action: none; cursor: crosshair; }
+.cc-pad input { padding: 7px 9px; border: 1px solid var(--optima-border); border-radius: 10px; font: inherit; }
 @media (max-width: 760px) { .cc-aplicar-fila { grid-template-columns: 1fr 110px; } .cc-aplicar-fila small { grid-column: 1 / -1; } }
 
 @media (max-width: 760px) {

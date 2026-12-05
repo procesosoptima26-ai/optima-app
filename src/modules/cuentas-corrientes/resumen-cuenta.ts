@@ -8,7 +8,7 @@
  *    positivo = "Saldo a su cargo"; negativo = "Saldo a su favor".
  *  - Todo texto se escapa (nombres y observaciones no pueden inyectar HTML).
  */
-import { dinero, fechaCorta, numeroComprobante, TIPOS_CC, type FichaCC, type MovimientoCC, type PagoDetalle } from "./cuentas-corrientes.api.js";
+import { dinero, fechaCorta, fechaHoraArgentina, numeroComprobante, TIPOS_CC, type FichaCC, type MovimientoCC, type PagoDetalle } from "./cuentas-corrientes.api.js";
 
 export type DatosResumen = {
   empresa: string; cuenta: string; cuit: string | null; desde: string; hasta: string; emitido: string;
@@ -169,6 +169,12 @@ export function htmlRecibo(p: PagoDetalle, empresa: string, emitido = new Date()
   .motivo { margin: 10px 0; padding: 8px 10px; border: 1.5px solid #b91c1c; color: #b91c1c; border-radius: 8px; }
   .firma { margin-top: 48px; display: flex; justify-content: flex-end; }
   .firma div { width: 220px; border-top: 1px solid #0f172a; text-align: center; padding-top: 4px; font-size: 10pt; }
+  .firmado { margin-top: 18px; display: flex; justify-content: flex-end; }
+  .firmado > div { width: 300px; text-align: center; font-size: 9.5pt; }
+  .firmado img { width: 300px; height: 100px; object-fit: contain; border-bottom: 1px solid #0f172a; }
+  .firmado .datos { margin-top: 4px; line-height: 1.45; }
+  .firmado .control { margin-top: 3px; font-family: "Courier New", monospace; font-size: 9pt; color: #334155; }
+  .alerta { margin-top: 6px; color: #b91c1c; font-weight: bold; }
 </style></head>
 <body>
   ${p.estado === "anulado" ? `<div class="anulado">ANULADO</div>` : ""}
@@ -187,7 +193,13 @@ export function htmlRecibo(p: PagoDetalle, empresa: string, emitido = new Date()
   ${p.total - aplicado > 0 && vigentes.length ? `<p>Saldo a favor sin aplicar: <strong>${e(dinero(p.total - aplicado))}</strong></p>` : ""}
   <p>Saldo de la cuenta después de este ${p.sentido === "pago" ? "pago" : "cobro"}:
     <strong>${e(dinero(Math.abs(p.saldoResultante)))}</strong> ${p.saldoResultante > 0 ? "(a su cargo)" : p.saldoResultante < 0 ? "(a su favor)" : ""}</p>
-  <div class="firma"><div>Firma y aclaración</div></div>
+  ${p.firma ? `<div class="firmado"><div>
+      <img src="data:image/png;base64,${/^[A-Za-z0-9+/=]+$/.test(p.firma.imagen) ? p.firma.imagen : ""}" alt="Firma">
+      <div class="datos"><strong>${e(p.firma.nombre)}</strong>${p.firma.dni ? ` · DNI ${e(p.firma.dni)}` : ""}<br>
+        Firmado electrónicamente el ${e(fechaHoraArgentina(p.firma.tomadaEn))} (hora de Argentina) ante ${e(p.firma.tomadaPor)}</div>
+      <div class="control">Código de control ${e(p.firma.codigo)}</div>
+      ${p.firma.verificada ? "" : `<div class="alerta">ATENCIÓN: la verificación falló. El recibo cambió después de firmado.</div>`}
+    </div></div>` : `<div class="firma"><div>Firma y aclaración</div></div>`}
   <footer>Emitido por OPTIMA.</footer>
 </body></html>`;
 }

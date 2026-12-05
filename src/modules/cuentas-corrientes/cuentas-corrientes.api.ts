@@ -20,6 +20,7 @@ export type MovimientoCC = {
   importado: boolean; medios: string | null; aplicado: number; pendiente: number;
   aplicaciones: Array<{ id: string; importe: number }>;
   observaciones: ObservacionCC[];
+  firmado?: boolean;
 };
 export type ObservacionCC = {
   id: string; movimiento: string; clase: "documento" | "pago"; texto: string; visibleCliente: boolean;
@@ -89,7 +90,20 @@ export type PagoDetalle = {
   medios: Array<{ medio: string; importe: number; sucursal: string | null; referencia: string | null; detalle: string | null;
     fechaPago: string | null; estadoEcheq: string | null }>;
   aplicaciones: Array<{ tipo: string; numero: string | null; fecha: string; importe: number; vigente: boolean }>;
+  firma?: FirmaCC | null;
 };
+export type FirmaCC = { nombre: string; dni: string | null; imagen: string; tomadaPor: string; tomadaEn: string; codigo: string; verificada: boolean };
+export const firmarPago = (pago: string, nombre: string, dni: string | null, imagen: string) =>
+  enviar<{ firma: Omit<FirmaCC, "imagen" | "verificada"> }>("/api/cuentas-corrientes?vista=cc-firma", { pago, nombre, dni, imagen });
+
+/** "2026-12-05 11:50:00.123+00" (formato de PostgreSQL) → "05/12/2026 08:50" en hora de Argentina. */
+export function fechaHoraArgentina(valor: string): string {
+  const iso = valor.trim().replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00");
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return valor;
+  return new Intl.DateTimeFormat("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit",
+    year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(d).replace(",", "");
+}
 const URL_PAGO = "/api/cuentas-corrientes?vista=cc-pago";
 export const registrarPago = (cuerpo: { cuenta: string; sentido: "cobro" | "pago"; fecha: string; medios: MedioCarga[];
   aplicaciones: AplicacionCarga[]; observacion: string | null }) => enviar<ResultadoPago>(URL_PAGO, { accion: "registrar", ...cuerpo });

@@ -32,9 +32,10 @@ export const PERMISOS_ESCRITURA_CC: Readonly<Record<string, readonly boolean[]>>
   cc_aplicaciones: [true, true, true, false, false],
   cc_auditoria: [false, true, false, false, false],
   cc_observaciones: [true, true, true, false, false],
+  cc_firmas: [true, true, false, false, false],
 };
 const TABLAS = Object.keys(PERMISOS_ESCRITURA_CC);
-const TABLAS_ESCRITAS = ["cc_observaciones", "cc_auditoria", "cc_pagos", "cc_pago_medios", "cc_echeqs", "cc_aplicaciones"];
+const TABLAS_ESCRITAS = ["cc_observaciones", "cc_auditoria", "cc_pagos", "cc_pago_medios", "cc_echeqs", "cc_aplicaciones", "cc_firmas"];
 
 export function configuracionEscrituraCCValida(config: ConfigEscrituraCC): boolean {
   if (!ROL.test(config.rol) || typeof config.dsn !== "string" || config.dsn.length > 2048) return false;

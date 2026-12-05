@@ -19,7 +19,7 @@ export type ConfigLecturaCC = Readonly<{ dsn: string; rol: string }>;
 const ROL = /^optima_[a-z][a-z0-9_]{2,48}$/;
 export const TABLAS_CC = [
   "cc_terceros", "cc_cuentas", "cc_documentos", "cc_documento_impuestos", "cc_pagos",
-  "cc_pago_medios", "cc_echeqs", "cc_aplicaciones", "cc_auditoria", "cc_observaciones",
+  "cc_pago_medios", "cc_echeqs", "cc_aplicaciones", "cc_auditoria", "cc_observaciones", "cc_firmas",
 ] as const;
 
 /** true si hay configuración completa y coherente (nunca acepta URL sin rol explícito). */

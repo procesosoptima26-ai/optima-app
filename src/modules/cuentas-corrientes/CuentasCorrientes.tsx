@@ -7,6 +7,7 @@ import {
 } from "./cuentas-corrientes.api";
 import { abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
 import { FormularioAplicar, FormularioPago } from "./FormularioPago";
+import { PadFirma } from "./PadFirma";
 import "../administracion/Administracion.css";
 import "./CuentasCorrientes.css";
 
@@ -164,6 +165,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const [formulario, setFormulario] = useState<{ tipo: "nuevo"; sentido: "cobro" | "pago" } | { tipo: "aplicar"; mov: MovimientoCC } | null>(null);
   const [guardado, setGuardado] = useState<ResultadoPago | null>(null);
   const [avisoPago, setAvisoPago] = useState<string | null>(null);
+  const [firmando, setFirmando] = useState<{ pagoId: string; etiqueta: string } | null>(null);
 
   function listo(r: ResultadoPago) {
     setFormulario(null); setGuardado(r); setRecarga((n) => n + 1);
@@ -273,12 +275,25 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
         <div className="cc-guardado">
           <span>Guardado: <strong>{guardado.sentido === "pago" ? "Orden de pago" : "Recibo"} {numeroComprobante(guardado.sentido, guardado.numero)}</strong>
             {" · "}total {dinero(guardado.total)}{guardado.aFavor > 0 ? ` · queda a favor ${dinero(guardado.aFavor)}` : ""}</span>
-          <button type="button" className="adm-soft-button" onClick={() => void imprimirRecibo(guardado.pago)}>
-            Imprimir {guardado.sentido === "pago" ? "orden de pago" : "recibo"}
-          </button>
+          <span className="cc-barra-acciones">
+            {!firmando && (
+              <button type="button" className="adm-soft-button" onClick={() => setFirmando({ pagoId: guardado.pago,
+                etiqueta: `${guardado.sentido === "pago" ? "la orden de pago" : "el recibo"} ${numeroComprobante(guardado.sentido, guardado.numero)}` })}>
+                Firmar ahora
+              </button>
+            )}
+            <button type="button" className="adm-soft-button" onClick={() => void imprimirRecibo(guardado.pago)}>
+              PDF {guardado.sentido === "pago" ? "orden de pago" : "recibo"}
+            </button>
+          </span>
         </div>
       )}
       {avisoPago && <div className="cc-obs-error">{avisoPago}</div>}
+      {firmando && (
+        <PadFirma pagoId={firmando.pagoId} etiqueta={firmando.etiqueta}
+          onListo={() => { setFirmando(null); setRecarga((n) => n + 1); setAvisoPago(null); }}
+          onCancelar={() => setFirmando(null)} />
+      )}
 
       <section className="adm-card cc-ficha-cabecera">
         <div>
@@ -344,6 +359,13 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                       {m.clase === "pago" && (
                         <div className="cc-obs-acciones cc-acciones-pago">
                           <button type="button" className="cc-link" onClick={() => void imprimirRecibo(m.id)}>{m.tipo === "pago" ? "Orden de pago" : "Recibo"}</button>
+                          {m.firmado ? <span className="cc-obs-tipo cc-obs-cliente">Firmado</span>
+                            : ficha.permisos.puedeCargar && (
+                              <button type="button" className="cc-link" onClick={() => setFirmando({ pagoId: m.id,
+                                etiqueta: `${m.tipo === "pago" ? "la orden de pago" : "el recibo"}${m.numero ? ` ${m.importado ? m.numero : numeroComprobante(m.tipo, m.numero)}` : ""}` })}>
+                                Firmar
+                              </button>
+                            )}
                           {ficha.permisos.puedeCargar && m.pendiente > 0 && ficha.cuenta.rol !== "socio" && (
                             <button type="button" className="cc-link" onClick={() => { setGuardado(null); setFormulario({ tipo: "aplicar", mov: m }); }}>Aplicar saldo</button>
                           )}

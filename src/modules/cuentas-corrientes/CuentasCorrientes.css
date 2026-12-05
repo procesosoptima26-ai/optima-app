@@ -18,6 +18,11 @@
 .cc-fila-saldo strong { font-size: 19px; white-space: nowrap; }
 
 .cc-barra { display: flex; justify-content: space-between; gap: 10px; }
+.cc-barra-acciones { display: inline-flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.cc-resumen-pdf p { margin: 4px 0; font-size: 14px; }
+.cc-resumen-fechas { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 10px 0 6px; }
+.cc-resumen-fechas label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; color: var(--optima-muted); }
+.cc-resumen-fechas input { padding: 7px 9px; border: 1px solid var(--optima-border); border-radius: 10px; font: inherit; }
 .cc-ficha-cabecera { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .cc-ficha-cabecera .cc-fila-saldo strong { font-size: 26px; }
 

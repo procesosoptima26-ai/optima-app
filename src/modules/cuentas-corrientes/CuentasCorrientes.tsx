@@ -5,6 +5,7 @@ import {
   type MovimientoCC, type ObservacionCC,
   ROLES_CC, TIPOS_CC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
+import { abrirResumen, armarResumen, desdePorDefecto, hoyISO } from "./resumen-cuenta";
 import "../administracion/Administracion.css";
 import "./CuentasCorrientes.css";
 
@@ -86,7 +87,7 @@ export default function CuentasCorrientes({ usuario }: Props) {
     return (
       <section className="adm-module">
         {encabezado}
-        <FichaCuenta id={cuentaAbierta} onVolver={() => setCuentaAbierta(null)} />
+        <FichaCuenta id={cuentaAbierta} empresa={usuario.empresa} onVolver={() => setCuentaAbierta(null)} />
       </section>
     );
   }
@@ -150,11 +151,15 @@ function FilaCuenta({ cuenta: c, onAbrir }: { cuenta: CuentaCC; onAbrir: () => v
   );
 }
 
-function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
+function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; onVolver: () => void }) {
   const [ficha, setFicha] = useState<FichaCC | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [soloPendientes, setSoloPendientes] = useState(false);
   const [recarga, setRecarga] = useState(0);
+  const [resumenAbierto, setResumenAbierto] = useState(false);
+  const [desde, setDesde] = useState(desdePorDefecto());
+  const [hasta, setHasta] = useState(hoyISO());
+  const [avisoResumen, setAvisoResumen] = useState<string | null>(null);
 
   useEffect(() => {
     let vigente = true;
@@ -170,6 +175,13 @@ function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
   const movimientos = [...ficha.movimientos].reverse().filter((m) => !soloPendientes || m.pendiente > 0);
   const pendientes = ficha.movimientos.filter((m) => m.clase === "documento" && m.tipo !== "nota_credito" && m.pendiente > 0);
 
+  function generarResumen() {
+    if (!ficha) return;
+    if (!desde || !hasta || desde > hasta) { setAvisoResumen("Revisá las fechas: \"desde\" tiene que ser anterior o igual a \"hasta\"."); return; }
+    const ok = abrirResumen(armarResumen(ficha, empresa || "", desde, hasta));
+    setAvisoResumen(ok ? null : "El navegador bloqueó la ventana del resumen. Permití ventanas emergentes para este sitio y volvé a intentar.");
+  }
+
   function exportar() {
     if (!ficha) return;
     descargar(`cuenta-${ficha.cuenta.nombre.replace(/[^\w-]+/g, "_")}.csv`, aCSV([
@@ -181,7 +193,31 @@ function FichaCuenta({ id, onVolver }: { id: string; onVolver: () => void }) {
 
   return (
     <div className="adm-stack">
-      <div className="cc-barra">{volver}{ficha.permisos.puedeExportar && <button className="adm-soft-button" type="button" onClick={exportar}>Descargar CSV</button>}</div>
+      <div className="cc-barra">
+        {volver}
+        {ficha.permisos.puedeExportar && (
+          <span className="cc-barra-acciones">
+            {ficha.cuenta.rol !== "socio" && (
+              <button className="adm-soft-button" type="button" onClick={() => setResumenAbierto((v) => !v)}>Resumen PDF</button>
+            )}
+            <button className="adm-soft-button" type="button" onClick={exportar}>Descargar CSV</button>
+          </span>
+        )}
+      </div>
+
+      {resumenAbierto && ficha.cuenta.rol !== "socio" && (
+        <section className="adm-card cc-resumen-pdf">
+          <p className="adm-card-kicker">RESUMEN DE CUENTA PARA ENVIAR</p>
+          <p>Incluye el saldo, los comprobantes pendientes y los movimientos del período. Solo salen las observaciones marcadas "Para el cliente".</p>
+          <div className="cc-resumen-fechas">
+            <label>Desde <input type="date" value={desde} max={hasta} onChange={(e) => setDesde(e.target.value)} /></label>
+            <label>Hasta <input type="date" value={hasta} min={desde} onChange={(e) => setHasta(e.target.value)} /></label>
+            <button className="adm-soft-button" type="button" onClick={generarResumen}>Generar PDF</button>
+          </div>
+          <small>Se abre la ventana de impresión: elegí "Guardar como PDF" como destino.</small>
+          {avisoResumen && <div className="cc-obs-error">{avisoResumen}</div>}
+        </section>
+      )}
 
       <section className="adm-card cc-ficha-cabecera">
         <div>

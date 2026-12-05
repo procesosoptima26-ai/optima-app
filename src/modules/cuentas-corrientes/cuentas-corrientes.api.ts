@@ -154,7 +154,7 @@ export type PropuestaFoto = {
 };
 export type EstadoLectura = "lista" | "revisar" | "nueva" | "repetida";
 export type LecturaComprobante = {
-  estado: EstadoLectura; propuesta: PropuestaFoto; avisos: string[]; lectura: Record<string, unknown>; mime: string;
+  estado: EstadoLectura; propuesta: PropuestaFoto; avisos: string[]; notas?: string[]; lectura: Record<string, unknown>; mime: string;
   tercero: { cuit: string | null; nombre: string | null; rol: string; lado: "emitida" | "recibida" | null;
     cuenta: { id: string; nombre: string; rol: string } | null };
 };

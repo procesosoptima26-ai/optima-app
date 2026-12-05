@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { armarPedidoGemini, armarPropuesta, elegirCuenta, estadoDeLectura, identificar, jsonDeTexto, manejarLecturaDocumento, textoDeRespuesta } from "../handlers/cuentas-corrientes/lectura-ia.js";
+import { armarPedidoGemini, armarPropuesta, controladaSinQr, elegirCuenta, estadoDeLectura, identificar, jsonDeTexto, manejarLecturaDocumento, textoDeRespuesta } from "../handlers/cuentas-corrientes/lectura-ia.js";
 import { listasParaConfirmar, pedidoDesdeLectura, conCuentaNueva, type ItemBandeja } from "../src/modules/administracion/documentos-carga-logica.js";
 import { formatoImagen, leerImagen } from "../handlers/cuentas-corrientes/imagenes.js";
 import { leerPedidoDocumento } from "../handlers/cuentas-corrientes/documentos.js";
@@ -101,6 +101,15 @@ test("cuenta y estado: lista solo si todo cierra", () => {
   assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], c, false, null, true), "lista", "PDF digital sin QR puede estar lista");
   assert.equal(estadoDeLectura({ ...p, desglose: { subtotal: 10000 } }, [], c, false, null, true), "revisar", "PDF que no suma, se revisa");
   assert.ok(!armarPropuesta("proveedor", null, null, { tipo_comprobante: "factura", total: 1 }, true).avisos.some((a) => /QR/.test(a)), "al PDF no se le pide QR");
+  // Foto sin QR legible (ej. Rinos: 58.830,58 + 12.354,42 = 71.185,00, CUIT válido, a nombre de la empresa)
+  const rinos = { ...p, numero: "0002-00018337", importe: 7118500, desglose: { subtotal: 5883058, iva_21: 1235442 } };
+  const ok = { lado: "recibida" as const, cuit: "30718917561", nombre: "RINOS SRL", aviso: null };
+  assert.equal(controladaSinQr(rinos, [], ok), true);
+  assert.equal(controladaSinQr(rinos, ["La IA avisa: el total está borroso"], ok), false, "con dudas de la IA no");
+  assert.equal(controladaSinQr(rinos, [], { ...ok, aviso: "a nombre de otro" }), false, "a nombre de otra empresa no");
+  assert.equal(controladaSinQr({ ...rinos, desglose: { subtotal: 5883058 } }, [], ok), false, "si no suma no");
+  assert.equal(controladaSinQr({ ...rinos, numero: "18337" }, [], ok), false, "número incompleto no");
+  assert.equal(estadoDeLectura(rinos, [], c, false, null, false, true), "lista");
   assert.equal(estadoDeLectura({ ...p, desglose: { subtotal: 10000 } }, [], c, false, q), "revisar", "no suma");
   assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], null, false, q), "nueva");
   assert.equal(estadoDeLectura({ ...p, desglose: { ...p.desglose } }, [], c, true, q), "repetida");

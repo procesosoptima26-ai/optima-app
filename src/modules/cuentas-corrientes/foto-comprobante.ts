@@ -54,8 +54,8 @@ export function leerQrDeFoto(archivo: File): Promise<string | null> {
   turnoQr = r.catch(() => null);
   return r;
 }
-/** Prueba la foto entera y, si no encuentra el QR, recortes ampliados: en las facturas de ARCA el QR va abajo,
- * casi siempre a la izquierda, y en una foto de celular queda chico. */
+/** Prueba la foto entera y, si no encuentra el QR, recortes ampliados de las esquinas (según el sistema de
+ * facturación el QR va abajo a la izquierda o arriba a la derecha) porque en una foto de celular queda chico. */
 async function leerQrAhora(archivo: File): Promise<string | null> {
   const ID = "cc-lector-qr-oculto";
   let div = document.getElementById(ID);
@@ -69,7 +69,8 @@ async function leerQrAhora(archivo: File): Promise<string | null> {
   const directo = await probar(archivo);
   if (directo) return directo;
   // Recortes: [x, y, ancho, alto] como fracción de la foto.
-  const recortes: Array<[number, number, number, number]> = [[0, 0.5, 0.5, 0.5], [0, 0.6, 0.6, 0.4], [0, 0.5, 1, 0.5], [0.5, 0.5, 0.5, 0.5], [0, 0, 1, 1]];
+  const recortes: Array<[number, number, number, number]> = [[0, 0.5, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0, 0, 0.5, 0.5],
+    [0.7, 0, 0.3, 0.3], [0, 0.7, 0.3, 0.3], [0, 0, 1, 1]];
   let img: HTMLImageElement | null = null;
   const url = URL.createObjectURL(archivo);
   try {

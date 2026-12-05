@@ -197,6 +197,7 @@ export default function DocumentosCarga() {
                         {l && l.avisos.length > 0 && ["revisar", "nueva", "repetida"].includes(i.estado) && (
                           <ul className="cc-bandeja-avisos">{l.avisos.map((a, k) => <li key={k}>{a}</li>)}</ul>
                         )}
+                        {(l?.notas?.length ?? 0) > 0 && i.estado === "lista" ? <><br /><small className="cc-ayuda">{l?.notas?.join(" ")}</small></> : null}
                       </td>
                     </tr>
                   );

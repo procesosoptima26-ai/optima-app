@@ -26,6 +26,16 @@ type Autorizado = {
 } | null;
 type Campo = typeof CAMPOS_DESGLOSE[number];
 
+const AVISO_SIN_QR = "No se pudo leer el código QR: revisá con cuidado número, fecha e importe.";
+
+/** Sin QR legible (fotos de WhatsApp, QR chico), la factura igual puede quedar "lista" si se controla por otro lado:
+ * CUIT del otro válido y a nombre de la empresa, número y fecha completos, desglose que suma exacto y la IA sin dudas. */
+export function controladaSinQr(p: Propuesta, avisosSinQr: readonly string[], ident: Identificacion): boolean {
+  const suma = Object.values(p.desglose).reduce((s, n) => s + (n ?? 0), 0);
+  return !ident.aviso && !!ident.cuit && !!p.tipo && !!p.numero && /^\d{4,5}-\d{8}$/.test(p.numero) && !!p.fecha && !!p.importe
+    && suma === p.importe && avisosSinQr.length === 0;
+}
+
 export const MODELO_POR_DEFECTO = "gemini-4-hydrogen";
 const esObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -54,7 +64,7 @@ const ESQUEMA = {
     otros_impuestos: { type: ["number", "null"] },
     iva_discriminado: { type: "boolean" },
     categoria_sugerida: { type: ["string", "null"], enum: ["bienes_de_cambio", "gastos", "activos", null] },
-    dudas: { type: ["string", "null"], description: "Partes ilegibles o dudosas, en castellano, una frase" },
+    dudas: { type: ["string", "null"], description: "Solo datos que FIGURAN pero están borrosos, cortados o se leen dudosos. null si todo se lee bien." },
   },
   required: ["tipo_comprobante", "total", "iva_discriminado"],
 } as const;
@@ -63,7 +73,8 @@ export function instrucciones(cuitsEmpresa: readonly string[], qr: DatosQrArca |
   return [
     "Sos un asistente contable argentino. Leé este comprobante (foto o PDF) y devolvé SOLO el JSON pedido.",
     "Reglas:",
-    "- Copiá los datos tal como figuran. Si un dato no se ve o no estás seguro, poné null y explicalo en \"dudas\". Nunca inventes.",
+    "- Copiá los datos tal como figuran. Nunca inventes.",
+    "- \"dudas\" es SOLO para datos que figuran en el comprobante pero están borrosos, cortados o no estás seguro de haberlos leído bien. Si un dato directamente no figura (por ejemplo, no tiene fecha de vencimiento de pago), poné null en ese campo y NO lo menciones en dudas. Si todo se lee bien, dudas = null.",
     "- Importes en pesos con decimales (ej. 12100.50), sin separador de miles.",
     "- vencimiento_pago es la fecha en que vence el PAGO del comprobante. No uses la fecha de vencimiento del CAE.",
     "- Si el IVA no está discriminado (facturas B o C, tickets), poné iva_discriminado = false, los IVA en null y el total en no_gravado_exento.",
@@ -190,7 +201,7 @@ export function armarPropuesta(rol: string, cuitCuenta: string | null, qr: Datos
     }
   }
   // En un PDF de ARCA el texto es digital (se lee exacto); en una foto, sin QR hay que mirar los números con cuidado.
-  if (!qr && !esPdf) avisos.push("No se pudo leer el código QR: revisá con cuidado número, fecha e importe.");
+  if (!qr && !esPdf) avisos.push(AVISO_SIN_QR);
   if (!ia) avisos.push("La IA no pudo leer la foto: completá a mano lo que falte.");
   if (ia && typeof ia.dudas === "string" && ia.dudas.trim()) avisos.push(`La IA avisa: ${ia.dudas.trim().slice(0, 300)}`);
   const categoria = ia && ["bienes_de_cambio", "gastos", "activos"].includes(String(ia.categoria_sugerida))
@@ -281,12 +292,12 @@ export function elegirCuenta(lado: "emitida" | "recibida" | null, cuentas: reado
 export type EstadoLectura = "lista" | "revisar" | "nueva" | "repetida";
 /** "lista" solo si TODO cierra: QR leído (o PDF digital), cuenta encontrada, datos completos, desglose exacto y ningún aviso. */
 export function estadoDeLectura(p: Propuesta, avisos: readonly string[], cuenta: CuentaEncontrada | null, repetida: boolean,
-  qr: DatosQrArca | null, esPdf = false): EstadoLectura {
+  qr: DatosQrArca | null, esPdf = false, controladaSinQrOk = false): EstadoLectura {
   if (repetida) return "repetida";
   if (!cuenta) return "nueva";
   const suma = Object.values(p.desglose).reduce((s, n) => s + (n ?? 0), 0);
   const completa = !!(p.tipo && p.numero && p.fecha && p.importe) && (!p.tipo.startsWith("factura") || suma === p.importe);
-  return (qr || esPdf) && completa && avisos.length === 0 ? "lista" : "revisar";
+  return (qr || esPdf || controladaSinQrOk) && completa && avisos.length === 0 ? "lista" : "revisar";
 }
 
 const hoyArgentina = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
@@ -360,8 +371,19 @@ export async function manejarLecturaDocumento(req: VercelRequest, res: VercelRes
       [cuenta.id, propuesta.tipo, propuesta.numero])).rows.length > 0);
     }
     if (repetida) avisos.unshift("Este comprobante ya está cargado.");
-    const estado = estadoDeLectura(propuesta, avisos, cuenta, repetida, qr, esPdf);
-    return res.status(200).json({ ok: true, estado, propuesta, avisos, mime: archivo.mime,
+    // Foto sin QR legible: si todo lo demás se controló, el QR se saltea (queda como nota, no frena).
+    const notas: string[] = [];
+    let sinQrOk = false;
+    if (!qr && !esPdf) {
+      const resto = avisos.filter((a) => a !== AVISO_SIN_QR);
+      if (controladaSinQr(propuesta, resto, ident)) {
+        sinQrOk = true;
+        avisos.splice(0, avisos.length, ...resto);
+        notas.push("Sin QR legible: se controló con el CUIT, el destinatario y la suma de los importes.");
+      }
+    }
+    const estado = estadoDeLectura(propuesta, avisos, cuenta, repetida, qr, esPdf, sinQrOk);
+    return res.status(200).json({ ok: true, estado, propuesta, avisos, notas, mime: archivo.mime,
       tercero: { cuit: ident.cuit, nombre: cuenta?.nombre ?? ident.nombre, rol, lado: ident.lado, cuenta },
       lectura: { modelo: deps.modelo(), qr, ia, leidoEn: new Date().toISOString() } });
   } catch (error) {

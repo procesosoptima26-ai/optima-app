@@ -175,14 +175,14 @@ export function proponerAplicacion(monto: number, pendientes: readonly Pendiente
   return out;
 }
 
-class Respuesta extends Error {
+export class Respuesta extends Error {
   readonly estado: number;
   readonly cuerpo: Record<string, unknown>;
   constructor(estado: number, error: string, codigo?: string) {
     super(error); this.estado = estado; this.cuerpo = { ok: false, error, ...(codigo ? { codigo } : {}) };
   }
 }
-const pesos = (c: number) => (c / 100).toFixed(2);   // centavos → texto numérico exacto para PostgreSQL
+export const pesos = (c: number) => (c / 100).toFixed(2);   // centavos → texto numérico exacto para PostgreSQL
 const aCentavos = (v: unknown) => Math.round(Number(v) * 100);
 
 async function auditar(c: ConexionPgNode183, empresa: string, tabla: string, id: string, accion: string, usuario: string,
@@ -193,11 +193,11 @@ async function auditar(c: ConexionPgNode183, empresa: string, tabla: string, id:
 }
 
 /** Candado por cuenta: las operaciones de dinero sobre UNA cuenta nunca se mezclan. */
-const bloquearCuenta = (c: ConexionPgNode183, cuenta: string) =>
+export const bloquearCuenta = (c: ConexionPgNode183, cuenta: string) =>
   c.query("SELECT pg_advisory_xact_lock(hashtextextended('optima_cc_cuenta:' || $1, 0))", [cuenta]);
 
 /** Documentos pendientes de la cuenta que un pago de este efecto puede cancelar. */
-async function pendientesAplicables(c: ConexionPgNode183, cuenta: string, efectoPago: number) {
+export async function pendientesAplicables(c: ConexionPgNode183, cuenta: string, efectoPago: number) {
   const filas = (await c.query(`SELECT d.id, d.fecha::text AS fecha, round(d.importe * 100)::bigint AS importe,
       coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
                 WHERE a.documento_id = d.id AND a.estado = 'vigente'), 0)::bigint AS aplicado
@@ -212,7 +212,7 @@ async function pendientesAplicables(c: ConexionPgNode183, cuenta: string, efecto
   return mapa;
 }
 
-function controlarAplicaciones(apls: readonly AplicacionPedido[], pendientes: Map<string, PendienteAplicable>, disponible: number) {
+export function controlarAplicaciones(apls: readonly AplicacionPedido[], pendientes: Map<string, PendienteAplicable>, disponible: number) {
   let suma = 0;
   for (const a of apls) {
     const d = pendientes.get(a.documento);

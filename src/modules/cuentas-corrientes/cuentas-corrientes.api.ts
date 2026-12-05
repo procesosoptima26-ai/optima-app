@@ -1,4 +1,4 @@
-/** Cuentas Corrientes — llamadas a la API (solo lectura). Importes en CENTAVOS. */
+/** Cuentas Corrientes — llamadas a la API. Importes en CENTAVOS. */
 
 export type CuentaCC = {
   id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean; terceroId: string;
@@ -110,6 +110,22 @@ export const registrarPago = (cuerpo: { cuenta: string; sentido: "cobro" | "pago
 export const aplicarSaldo = (pago: string, aplicaciones: AplicacionCarga[]) => enviar<ResultadoPago>(URL_PAGO, { accion: "aplicar", pago, aplicaciones });
 export const anularPago = (pago: string, motivo: string) => enviar<ResultadoPago>(URL_PAGO, { accion: "anular", pago, motivo });
 export const obtenerPago = (id: string) => pedir<{ pago: PagoDetalle }>(`/api/cuentas-corrientes?vista=cc-pago&pago=${encodeURIComponent(id)}`);
+
+// ---------------------------------------------------------------- comprobantes y cuentas nuevas
+const URL_DOC = "/api/cuentas-corrientes?vista=cc-documento";
+export type CargaDocumento = { cuenta: string; tipo: string; lado: "emitida" | "recibida" | null; numero: string | null; fecha: string;
+  sucursal: string | null; importe: number; desglose: Record<string, number> | null; categoria: string | null;
+  observacion: string | null; aplicaciones: AplicacionCarga[] };
+export const cargarDocumento = (cuerpo: CargaDocumento) =>
+  enviar<{ documento: string; efecto: number; aplicado: number }>(URL_DOC, { accion: "cargar", ...cuerpo });
+export const aplicarNotaCredito = (notaCredito: string, aplicaciones: AplicacionCarga[]) =>
+  enviar<{ documento: string; aplicado: number; disponible: number }>(URL_DOC, { accion: "aplicar_nc", notaCredito, aplicaciones });
+export const cambiarEspera = (documento: string, enEspera: boolean, motivo: string | null) =>
+  enviar<{ documento: string; enEspera: boolean }>(URL_DOC, enEspera ? { accion: "espera", documento, enEspera, motivo } : { accion: "espera", documento, enEspera });
+export const anularDocumento = (documento: string, motivo: string) =>
+  enviar<{ documento: string; desaplicadas: number; importeDesaplicado: number }>(URL_DOC, { accion: "anular", documento, motivo });
+export const altaCuenta = (cuerpo: { nombre: string; cuit: string | null; rol: string; condicionIva: string | null; telefono: string | null; email: string | null }) =>
+  enviar<{ cuenta: string; nombre: string; terceroExistente: boolean }>(URL_DOC, { accion: "alta_cuenta", ...cuerpo });
 
 /** "REC-000012" para cobros, "OP-000012" para pagos (órdenes de pago). */
 export const numeroComprobante = (sentido: string, numero: number | string | null) =>

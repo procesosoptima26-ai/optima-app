@@ -93,7 +93,10 @@ test("usuario de escritura: configuración y permisos exactos", () => {
     ["select", "insert", "update", "delete", "truncate"].forEach((p, i) => { fila[`${p}_${t}`] = ps[i]; });
   assert.equal(rolEscrituraCCValido([fila], "optima_cc_writer"), true);
   assert.equal(rolEscrituraCCValido([{ ...fila, delete_cc_observaciones: true }], "optima_cc_writer"), false, "sin DELETE");
-  assert.equal(rolEscrituraCCValido([{ ...fila, update_cc_documentos: true }], "optima_cc_writer"), false, "no toca importes");
+  assert.equal(rolEscrituraCCValido([{ ...fila, update_cc_documento_impuestos: true }], "optima_cc_writer"), false, "el desglose no se modifica");
+  assert.equal(rolEscrituraCCValido([{ ...fila, delete_cc_documentos: true }], "optima_cc_writer"), false, "los comprobantes no se borran");
+  // UPDATE en documentos existe solo para anular o poner en espera: la regla de la base (0013) rechaza cualquier otro cambio.
+  assert.equal(PERMISOS_ESCRITURA_CC.cc_documentos.join(), "true,true,true,false,false");
   assert.equal(rolEscrituraCCValido([{ ...fila, rls_estricto: false }], "optima_cc_writer"), false);
   assert.equal(rolEscrituraCCValido([{ ...fila, hereda: true }], "optima_cc_writer"), false);
   assert.equal(PERMISOS_ESCRITURA_CC.cc_observaciones.join(), "true,true,true,false,false");

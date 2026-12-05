@@ -9,6 +9,7 @@ import { manejarObservacion } from "../../handlers/cuentas-corrientes/observacio
 import { crearPoolEscrituraCC } from "../../lib/pool-escritura-cuentas-corrientes.js";
 import { manejarPago } from "../../handlers/cuentas-corrientes/pagos.js";
 import { manejarFirma } from "../../handlers/cuentas-corrientes/firmas.js";
+import { manejarDocumento } from "../../handlers/cuentas-corrientes/documentos.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -271,6 +272,21 @@ export default async function handler(
             modulos: ["CUENTAS_CORRIENTES"],
             permiso: "cuentasCorrientes.anular",
             capacidadComercial: "cuentas_corrientes.pagos.anular",
+          }),
+          pool: poolEscrituraCuentasCorrientes,
+        });
+      }
+      if (req.query.vista === "cc-documento") {
+        return await manejarDocumento(req, res, {
+          autorizarCarga: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.cargar",
+            capacidadComercial: "cuentas_corrientes.documentos.cargar",
+          }),
+          autorizarAnulacion: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.anular",
+            capacidadComercial: "cuentas_corrientes.documentos.anular",
           }),
           pool: poolEscrituraCuentasCorrientes,
         });

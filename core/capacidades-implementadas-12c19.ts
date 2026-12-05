@@ -39,4 +39,9 @@ export const CAPACIDADES_OPERATIVAS_12C19: readonly DefinicionCapacidadComercial
     permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
   { id: "cuentas_corrientes.pagos.anular", modulo: "CUENTAS_CORRIENTES", submodulo: null,
     permiso: "cuentasCorrientes.anular", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  // Etapa 2: comprobantes (cargar, notas de crédito, espera, alta de cuentas con CARGAR; anular con ANULAR).
+  { id: "cuentas_corrientes.documentos.cargar", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  { id: "cuentas_corrientes.documentos.anular", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.anular", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
 ]);

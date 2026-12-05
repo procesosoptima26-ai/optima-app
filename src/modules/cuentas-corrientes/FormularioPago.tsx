@@ -9,7 +9,7 @@ import {
 } from "./pagos-logica";
 
 /** Editor de aplicaciones: lista de pendientes con importe editable y propuesta automática. */
-function EditorAplicaciones({ docs, monto, valores, onCambio }: {
+export function EditorAplicaciones({ docs, monto, valores, onCambio }: {
   docs: ReturnType<typeof documentosAplicables>; monto: number;
   valores: Record<string, string>; onCambio: (v: Record<string, string>) => void;
 }) {

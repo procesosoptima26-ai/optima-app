@@ -44,4 +44,9 @@ export const CAPACIDADES_OPERATIVAS_12C19: readonly DefinicionCapacidadComercial
     permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
   { id: "cuentas_corrientes.documentos.anular", modulo: "CUENTAS_CORRIENTES", submodulo: null,
     permiso: "cuentasCorrientes.anular", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  // Etapa 3: compensaciones (cliente que también es proveedor). Registrar con CARGAR; anular con ANULAR.
+  { id: "cuentas_corrientes.compensaciones.registrar", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  { id: "cuentas_corrientes.compensaciones.anular", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.anular", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
 ]);

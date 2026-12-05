@@ -90,7 +90,7 @@ SELECT 'documento' AS clase, d.id, d.tipo, d.numero, d.fecha, d.efecto, round(d.
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.estado = 'vigente' AND CASE WHEN d.tipo = 'nota_credito'
               THEN a.nota_credito_id = d.id ELSE a.documento_id = d.id END), 0)::bigint AS aplicado,
-  d.creado_en, false AS firmado
+  d.creado_en, false AS firmado, NULL::uuid AS compensacion_id, NULL::integer AS comp_numero
 FROM optima_operativo.cc_documentos d WHERE d.cuenta_id = $1 AND d.estado = 'confirmado'
 UNION ALL
 SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total * 100)::bigint,
@@ -99,32 +99,68 @@ SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total
   (SELECT string_agg(DISTINCT m.medio, ', ' ORDER BY m.medio) FROM optima_operativo.cc_pago_medios m WHERE m.pago_id = p.id),
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.pago_id = p.id AND a.estado = 'vigente'), 0)::bigint,
-  p.creado_en, EXISTS (SELECT 1 FROM optima_operativo.cc_firmas f WHERE f.pago_id = p.id)
+  p.creado_en, EXISTS (SELECT 1 FROM optima_operativo.cc_firmas f WHERE f.pago_id = p.id),
+  p.compensacion_id, (SELECT k.numero FROM optima_operativo.cc_compensaciones k WHERE k.id = p.compensacion_id)
 FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'confirmado'
 ORDER BY fecha, creado_en, id`;
 
 /** Anulados: se muestran tachados en la ficha; no suman al saldo ni salen en el resumen. */
 const SQL_ANULADOS = `
 SELECT 'documento' AS clase, d.id, d.tipo, d.numero, d.fecha, d.efecto, round(d.importe * 100)::bigint AS importe, d.origen,
-  NULL::text AS medios, d.anulado_por, d.anulado_en, d.motivo_anulacion, d.creado_en
+  NULL::text AS medios, d.anulado_por, d.anulado_en, d.motivo_anulacion, d.creado_en,
+  NULL::uuid AS compensacion_id, NULL::integer AS comp_numero
 FROM optima_operativo.cc_documentos d WHERE d.cuenta_id = $1 AND d.estado = 'anulado'
 UNION ALL
 SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total * 100)::bigint, p.origen,
   (SELECT string_agg(DISTINCT m.medio, ', ' ORDER BY m.medio) FROM optima_operativo.cc_pago_medios m WHERE m.pago_id = p.id),
-  p.anulado_por, p.anulado_en, p.motivo_anulacion, p.creado_en
+  p.anulado_por, p.anulado_en, p.motivo_anulacion, p.creado_en,
+  p.compensacion_id, (SELECT k.numero FROM optima_operativo.cc_compensaciones k WHERE k.id = p.compensacion_id)
 FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'anulado'
 ORDER BY fecha, creado_en, id`;
 
 export type AnuladoFicha = { clase: "documento" | "pago"; id: string; tipo: string; numero: string | null; fecha: string; efecto: number;
   importe: number; importado: boolean; medios: string | null; anuladoPor: string | null; anuladoEn: string | null; motivo: string | null;
-  observaciones: ObservacionPublica[] };
+  observaciones: ObservacionPublica[]; compensacion: { id: string; numero: number } | null };
 export function armarAnulados(filas: readonly Record<string, unknown>[], observaciones: readonly Record<string, unknown>[] = []): AnuladoFicha[] {
   const obs = new Map<string, ObservacionPublica[]>();
   for (const f of observaciones) { const o = armarObservacion(f); (obs.get(o.movimiento) ?? obs.set(o.movimiento, []).get(o.movimiento)!).push(o); }
   return filas.map((f) => ({ clase: f.clase === "pago" ? "pago" : "documento", id: String(f.id), tipo: String(f.tipo), numero: texto(f.numero),
     fecha: fecha(f.fecha) ?? "", efecto: entero(f.efecto), importe: entero(f.importe), importado: f.origen === "importado",
     medios: texto(f.medios), anuladoPor: texto(f.anulado_por), anuladoEn: texto(f.anulado_en), motivo: texto(f.motivo_anulacion),
-    observaciones: obs.get(String(f.id)) ?? [] }));
+    observaciones: obs.get(String(f.id)) ?? [], compensacion: compensacionDe(f) }));
+}
+
+/** La otra cuenta (cliente ↔ proveedor) del mismo tercero, si las dos son compensables. */
+const SQL_CONTRAPARTE = `
+SELECT c2.id, c2.rol FROM optima_operativo.cc_cuentas c1
+JOIN optima_operativo.cc_cuentas c2 ON c2.tercero_id = c1.tercero_id AND c2.id <> c1.id AND c2.activa AND c2.compensable
+WHERE c1.id = $1 AND c1.compensable AND c1.rol IN ('cliente', 'proveedor') AND c2.rol IN ('cliente', 'proveedor') AND c2.rol <> c1.rol
+LIMIT 1`;
+
+const SQL_COMPENSACION = `
+SELECT k.id, k.numero, k.fecha, round(k.total * 100)::bigint AS total, k.estado, k.observacion, k.creado_por, k.creado_en,
+  k.anulado_por, k.anulado_en, k.motivo_anulacion, t.nombre, t.cuit
+FROM optima_operativo.cc_compensaciones k JOIN optima_operativo.cc_terceros t ON t.id = k.tercero_id WHERE k.id = $1`;
+const SQL_COMPENSACION_LADOS = `
+SELECT p.sentido, d.tipo, d.numero, d.fecha, round(a.importe * 100)::bigint AS importe
+FROM optima_operativo.cc_pagos p
+JOIN optima_operativo.cc_aplicaciones a ON a.pago_id = p.id
+JOIN optima_operativo.cc_documentos d ON d.id = a.documento_id
+WHERE p.compensacion_id = $1 AND (a.estado = 'vigente' OR p.estado = 'anulado')
+ORDER BY p.sentido, d.fecha, d.numero`;
+
+export type CompensacionDetalle = { id: string; numero: number; fecha: string; total: number; anulada: boolean; observacion: string | null;
+  creadoPor: string; nombre: string; cuit: string | null; anulado: { por: string | null; en: string | null; motivo: string | null } | null;
+  ventas: Array<{ tipo: string; numero: string | null; fecha: string; importe: number }>;
+  compras: Array<{ tipo: string; numero: string | null; fecha: string; importe: number }> };
+export function armarCompensacion(k: Record<string, unknown>, lados: readonly Record<string, unknown>[]): CompensacionDetalle {
+  const linea = (f: Record<string, unknown>) => ({ tipo: String(f.tipo), numero: texto(f.numero), fecha: fecha(f.fecha) ?? "", importe: entero(f.importe) });
+  const anulada = k.estado === "anulado";
+  return { id: String(k.id), numero: entero(k.numero), fecha: fecha(k.fecha) ?? "", total: entero(k.total), anulada,
+    observacion: texto(k.observacion), creadoPor: String(k.creado_por), nombre: String(k.nombre), cuit: texto(k.cuit),
+    anulado: anulada ? { por: texto(k.anulado_por), en: texto(k.anulado_en), motivo: texto(k.motivo_anulacion) } : null,
+    // El cobro (lado cliente) cancela facturas de venta; el pago (lado proveedor), facturas de compra.
+    ventas: lados.filter((f) => f.sentido === "cobro").map(linea), compras: lados.filter((f) => f.sentido === "pago").map(linea) };
 }
 
 const SQL_OBSERVACIONES = `
@@ -279,7 +315,10 @@ export type MovimientoFicha = {
   aplicaciones: Array<{ id: string; importe: number }>;
   observaciones: ObservacionPublica[];
   firmado: boolean;
+  compensacion: { id: string; numero: number } | null;
 };
+const compensacionDe = (f: Record<string, unknown>) =>
+  f.compensacion_id ? { id: String(f.compensacion_id), numero: Number(f.comp_numero) } : null;
 
 /** Ordena por fecha, calcula el saldo acumulado y enlaza cada aplicación con su contraparte. */
 export function armarMovimientos(
@@ -318,6 +357,7 @@ export function armarMovimientos(
       aplicaciones: (clase === "documento" && tipo !== "nota_credito" ? porDoc.get(id) : porOrigen.get(id)) ?? [],
       observaciones: obsPorMovimiento.get(id) ?? [],
       firmado: f.firmado === true,
+      compensacion: compensacionDe(f),
     };
   });
 }
@@ -378,7 +418,8 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
         const apls = (await c.query(SQL_APLICACIONES, [id])).rows;
         const obs = (await c.query(SQL_OBSERVACIONES, [id])).rows;
         const anulados = (await c.query(SQL_ANULADOS, [id])).rows;
-        return { cuenta, movs, apls, obs, anulados };
+        const contraparte = (await c.query(SQL_CONTRAPARTE, [id])).rows[0] ?? null;
+        return { cuenta, movs, apls, obs, anulados, contraparte };
       });
       if (!r) return res.status(404).json({ ok: false, error: "No se encontró la cuenta" });
       const movimientos = armarMovimientos(r.movs, r.apls, String(r.cuenta.rol) === "socio", r.obs);
@@ -388,9 +429,20 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
           rol: String(r.cuenta.rol), compensable: r.cuenta.compensable === true },
         aRevisar: motivoRevision(String(r.cuenta.rol), movimientos.length ? movimientos[movimientos.length - 1].saldo : 0),
         saldo: movimientos.length ? movimientos[movimientos.length - 1].saldo : 0,
-        movimientos, anulados: armarAnulados(r.anulados, r.obs), permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
+        movimientos, anulados: armarAnulados(r.anulados, r.obs),
+        contraparte: r.contraparte ? { id: String(r.contraparte.id), rol: String(r.contraparte.rol) } : null, permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
         sucursales: [...(autorizado.sucursales ?? [])],
       });
+    }
+    if (vista === "cc-compensacion") {
+      const id = typeof req.query.id === "string" ? req.query.id.toLowerCase() : "";
+      if (!UUID.test(id)) return res.status(400).json({ ok: false, error: "Compensación inválida" });
+      const r = await enTransaccionLectura(deps.pool, empresa, async (c) => {
+        const k = (await c.query(SQL_COMPENSACION, [id])).rows[0];
+        return k ? { k, lados: (await c.query(SQL_COMPENSACION_LADOS, [id])).rows } : null;
+      });
+      if (!r) return res.status(404).json({ ok: false, error: "No se encontró la compensación" });
+      return res.status(200).json({ ok: true, compensacion: armarCompensacion(r.k, r.lados) });
     }
     if (vista === "cc-echeqs") {
       const rango = rangoValido(req.query.desde, req.query.hasta);

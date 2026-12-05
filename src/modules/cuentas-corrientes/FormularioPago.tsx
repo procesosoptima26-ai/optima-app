@@ -9,23 +9,25 @@ import {
 } from "./pagos-logica";
 
 /** Editor de aplicaciones: lista de pendientes con importe editable y propuesta automática. */
-export function EditorAplicaciones({ docs, monto, valores, onCambio }: {
+export function EditorAplicaciones({ docs, monto, valores, onCambio, simple = false }: {
   docs: ReturnType<typeof documentosAplicables>; monto: number;
   valores: Record<string, string>; onCambio: (v: Record<string, string>) => void;
+  /** Solo la lista con importes (sin "Proponer" ni "queda a favor"): la usa la compensación. */
+  simple?: boolean;
 }) {
   const aplicado = docs.reduce((s, d) => s + (aCentavos(valores[d.id] ?? "") ?? 0), 0);
   function proponerAhora() {
     const p = proponer(monto, docs);
     onCambio(Object.fromEntries(Object.entries(p).map(([k, v]) => [k, aTextoPesos(v)])));
   }
-  if (!docs.length) return <p className="cc-ayuda">No hay comprobantes pendientes para aplicar: todo queda como saldo a favor.</p>;
+  if (!docs.length) return <p className="cc-ayuda">{simple ? "No hay comprobantes pendientes." : "No hay comprobantes pendientes para aplicar: todo queda como saldo a favor."}</p>;
   return (
     <div className="cc-aplicar">
-      <div className="cc-aplicar-encabezado">
+      {!simple && <div className="cc-aplicar-encabezado">
         <strong>Comprobantes que cancela</strong>
         <button type="button" className="cc-link" onClick={proponerAhora} disabled={!monto}>Proponer: más viejos primero</button>
         <button type="button" className="cc-link" onClick={() => onCambio({})}>Limpiar</button>
-      </div>
+      </div>}
       <div className="cc-aplicar-lista">
         {docs.map((d) => (
           <label key={d.id} className="cc-aplicar-fila">
@@ -36,9 +38,9 @@ export function EditorAplicaciones({ docs, monto, valores, onCambio }: {
           </label>
         ))}
       </div>
-      <p className={aplicado > monto ? "cc-obs-error" : "cc-ayuda"}>
+      {!simple && <p className={aplicado > monto ? "cc-obs-error" : "cc-ayuda"}>
         Aplicado {dinero(aplicado)} de {dinero(monto)}{aplicado <= monto ? ` · queda a favor ${dinero(monto - aplicado)}` : " · ¡supera el total!"}
-      </p>
+      </p>}
     </div>
   );
 }

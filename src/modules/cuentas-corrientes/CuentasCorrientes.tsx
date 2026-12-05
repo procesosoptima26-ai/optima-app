@@ -3,11 +3,12 @@ import {
   aCSV, crearObservacion, descargar, dinero, editarObservacion, eliminarObservacion, ErrorCC, fechaCorta,
   LARGO_MAXIMO_OBSERVACION, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
   type MovimientoCC, type ObservacionCC, anularPago, numeroComprobante, obtenerPago, type ResultadoPago,
-  ROLES_CC, TIPOS_CC, fechaHoraArgentina, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
+  ROLES_CC, TIPOS_CC, fechaHoraArgentina, anularCompensacion, numeroCompensacion, obtenerCompensacion, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
-import { abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
+import { abrirCompensacion, abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
 import { FormularioAplicar, FormularioPago } from "./FormularioPago";
 import { PadFirma } from "./PadFirma";
+import { FormularioCompensacion } from "./FormularioCompensacion";
 import { FormularioAltaCuenta, FormularioAplicarNC, FormularioDocumento, PanelAnularDocumento, PanelEspera } from "./FormularioDocumento";
 import "../administracion/Administracion.css";
 import "./CuentasCorrientes.css";
@@ -178,9 +179,10 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const [avisoResumen, setAvisoResumen] = useState<string | null>(null);
   const [formulario, setFormulario] = useState<
     | { tipo: "nuevo"; sentido: "cobro" | "pago" } | { tipo: "aplicar"; mov: MovimientoCC } | { tipo: "documento" }
-    | { tipo: "aplicarNC"; mov: MovimientoCC } | { tipo: "espera"; mov: MovimientoCC } | { tipo: "anularDoc"; mov: MovimientoCC }
+    | { tipo: "aplicarNC"; mov: MovimientoCC } | { tipo: "compensar" } | { tipo: "espera"; mov: MovimientoCC } | { tipo: "anularDoc"; mov: MovimientoCC }
     | null>(null);
   const [avisoDoc, setAvisoDoc] = useState<string | null>(null);
+  const [compGuardada, setCompGuardada] = useState<{ id: string; numero: number } | null>(null);
   const [guardado, setGuardado] = useState<ResultadoPago | null>(null);
   const [avisoPago, setAvisoPago] = useState<string | null>(null);
   const [firmando, setFirmando] = useState<{ pagoId: string; etiqueta: string } | null>(null);
@@ -189,11 +191,11 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
     setFormulario(null); setGuardado(r); setAvisoDoc(null); setRecarga((n) => n + 1);
   }
   function listoDoc(texto: string) {
-    setFormulario(null); setGuardado(null); setAvisoDoc(texto); setRecarga((n) => n + 1);
+    setFormulario(null); setGuardado(null); setCompGuardada(null); setAvisoDoc(texto); setRecarga((n) => n + 1);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   function abrir(f: NonNullable<typeof formulario>) {
-    setGuardado(null); setAvisoDoc(null); setFormulario(f);
+    setGuardado(null); setAvisoDoc(null); setCompGuardada(null); setFormulario(f);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   async function imprimirRecibo(pagoId: string) {
@@ -206,6 +208,26 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
       ventana.close();
       setAvisoPago(e instanceof Error ? e.message : "No se pudo armar el recibo.");
     }
+  }
+  async function imprimirCompensacion(id: string) {
+    const ventana = window.open("", "_blank");   // se abre en el clic: el navegador no la bloquea
+    if (!ventana) { setAvisoPago("El navegador bloqueó la ventana del comprobante. Permití ventanas emergentes para este sitio."); return; }
+    try {
+      const { compensacion } = await obtenerCompensacion(id);
+      abrirCompensacion(compensacion, empresa || "", ventana);
+    } catch (e) {
+      ventana.close();
+      setAvisoPago(e instanceof Error ? e.message : "No se pudo armar el comprobante.");
+    }
+  }
+  async function anularComp(k: { id: string; numero: number }) {
+    const motivo = window.prompt(`Motivo para anular la compensación ${numeroCompensacion(k.numero)} (obligatorio). Se anulan sus dos lados y las facturas vuelven a quedar pendientes:`);
+    if (motivo === null) return;
+    if (motivo.trim().length < 5) { setAvisoPago("El motivo tiene que tener al menos 5 caracteres."); return; }
+    try {
+      await anularCompensacion(k.id, motivo.trim());
+      setAvisoPago(null); listoDoc(`Compensación ${numeroCompensacion(k.numero)} anulada.`);
+    } catch (e) { setAvisoPago(e instanceof Error ? e.message : "No se pudo anular."); }
   }
   async function anular(m: MovimientoCC) {
     const motivo = window.prompt("Motivo de la anulación (obligatorio). Las facturas que cancelaba vuelven a quedar pendientes:");
@@ -227,7 +249,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   if (error) return <div className="adm-stack">{volver}<Aviso error={error} /></div>;
   if (!ficha) return <div className="adm-stack">{volver}<div className="adm-empty-card">Cargando movimientos…</div></div>;
 
-  const etiquetaDe = new Map(ficha.movimientos.map((m) => [m.id, `${TIPOS_CC[m.tipo] ?? m.tipo}${m.numero
+  const etiquetaDe = new Map(ficha.movimientos.map((m) => [m.id, m.compensacion ? `Compensación ${numeroCompensacion(m.compensacion.numero)} (${fechaCorta(m.fecha)})` : `${TIPOS_CC[m.tipo] ?? m.tipo}${m.numero
     ? ` ${m.clase === "pago" && !m.importado ? numeroComprobante(m.tipo, m.numero) : m.numero}` : ""} (${fechaCorta(m.fecha)})`]));
   const movimientos = [...ficha.movimientos].reverse().filter((m) => !soloPendientes || m.pendiente > 0);
   // Anulados intercalados por fecha (del más nuevo al más viejo). No suman al saldo.
@@ -276,6 +298,9 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
             {ficha.permisos.puedeCargar && (
               <button className="adm-soft-button" type="button" onClick={() => abrir({ tipo: "documento" })}>Cargar comprobante</button>
             )}
+            {ficha.permisos.puedeCargar && ficha.contraparte && (
+              <button className="adm-soft-button" type="button" onClick={() => abrir({ tipo: "compensar" })}>Compensar</button>
+            )}
             {ficha.permisos.puedeExportar && ficha.cuenta.rol !== "socio" && (
               <button className="adm-soft-button" type="button" onClick={() => setResumenAbierto((v) => !v)}>Resumen PDF</button>
             )}
@@ -321,7 +346,15 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
         <PanelAnularDocumento mov={formulario.mov} etiqueta={etiquetaDe.get(formulario.mov.id) ?? "El comprobante"} etiquetaDe={etiquetaDe}
           onListo={listoDoc} onCancelar={() => setFormulario(null)} />
       )}
-      {avisoDoc && <div className="cc-guardado"><span>{avisoDoc}</span></div>}
+      {formulario?.tipo === "compensar" && (
+        <FormularioCompensacion ficha={ficha} onCancelar={() => setFormulario(null)}
+          onListo={(r) => { listoDoc(`Guardada: Compensación ${numeroCompensacion(r.numero)} por ${dinero(r.total)}.`); setCompGuardada({ id: r.compensacion, numero: r.numero }); }} />
+      )}
+      {avisoDoc && (
+        <div className="cc-guardado"><span>{avisoDoc}</span>
+          {compGuardada && <button type="button" className="adm-soft-button" onClick={() => void imprimirCompensacion(compGuardada.id)}>PDF compensación</button>}
+        </div>
+      )}
       {guardado && (
         <div className="cc-guardado">
           <span>Guardado: <strong>{guardado.sentido === "pago" ? "Orden de pago" : "Recibo"} {numeroComprobante(guardado.sentido, guardado.numero)}</strong>
@@ -399,7 +432,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                   <tr key={a.id} className="cc-anulado">
                     <td>{fechaCorta(a.fecha)}</td>
                     <td>
-                      <strong className="cc-tachado">{TIPOS_CC[a.tipo] ?? a.tipo}{a.numero ? ` ${a.clase === "pago" && !a.importado ? numeroComprobante(a.tipo, a.numero) : a.numero}` : ""}</strong>
+                      <strong className="cc-tachado">{a.compensacion ? `Compensación ${numeroCompensacion(a.compensacion.numero)}` : <>{TIPOS_CC[a.tipo] ?? a.tipo}{a.numero ? ` ${a.clase === "pago" && !a.importado ? numeroComprobante(a.tipo, a.numero) : a.numero}` : ""}</>}</strong>
                       <div className="cc-detalle">
                         <span className="cc-etiqueta cc-etiqueta-anulado">Anulado</span>
                         {a.medios && <span className="cc-tachado">{a.medios}</span>}
@@ -410,7 +443,9 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                       )}
                       {a.clase === "pago" && (
                         <div className="cc-obs-acciones cc-acciones-pago">
-                          <button type="button" className="cc-link" onClick={() => void imprimirRecibo(a.id)}>{a.tipo === "pago" ? "Orden de pago" : "Recibo"}</button>
+                          {a.compensacion
+                            ? <button type="button" className="cc-link" onClick={() => void imprimirCompensacion(a.compensacion!.id)}>PDF compensación</button>
+                            : <button type="button" className="cc-link" onClick={() => void imprimirRecibo(a.id)}>{a.tipo === "pago" ? "Orden de pago" : "Recibo"}</button>}
                         </div>
                       )}
                     </td>
@@ -422,7 +457,8 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                   <tr key={m.id} className={m.enEspera ? "cc-en-espera" : undefined}>
                     <td>{fechaCorta(m.fecha)}</td>
                     <td>
-                      <strong>{TIPOS_CC[m.tipo] ?? m.tipo}{m.numero ? ` ${m.clase === "pago" && !m.importado ? numeroComprobante(m.tipo, m.numero) : m.numero}` : ""}</strong>
+                      <strong>{m.compensacion ? `Compensación ${numeroCompensacion(m.compensacion.numero)}`
+                        : <>{TIPOS_CC[m.tipo] ?? m.tipo}{m.numero ? ` ${m.clase === "pago" && !m.importado ? numeroComprobante(m.tipo, m.numero) : m.numero}` : ""}</>}</strong>
                       <div className="cc-detalle">
                         {m.medios && <span>{m.medios}</span>}
                         {m.sucursal && <span>{m.sucursal}</span>}
@@ -435,7 +471,15 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                           {m.aplicaciones.map((a) => <span key={a.id}>↳ {etiquetaDe.get(a.id) ?? "otro movimiento"}: {dinero(a.importe)}</span>)}
                         </div>
                       )}
-                      {m.clase === "pago" && (
+                      {m.compensacion && (
+                        <div className="cc-obs-acciones cc-acciones-pago">
+                          <button type="button" className="cc-link" onClick={() => void imprimirCompensacion(m.compensacion!.id)}>PDF compensación</button>
+                          {ficha.permisos.puedeAnular && (
+                            <button type="button" className="cc-link cc-link-peligro" onClick={() => void anularComp(m.compensacion!)}>Anular compensación</button>
+                          )}
+                        </div>
+                      )}
+                      {m.clase === "pago" && !m.compensacion && (
                         <div className="cc-obs-acciones cc-acciones-pago">
                           <button type="button" className="cc-link" onClick={() => void imprimirRecibo(m.id)}>{m.tipo === "pago" ? "Orden de pago" : "Recibo"}</button>
                           {m.firmado ? <span className="cc-obs-tipo cc-obs-cliente">Firmado</span>

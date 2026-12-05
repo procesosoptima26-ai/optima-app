@@ -8,7 +8,10 @@
  *    positivo = "Saldo a su cargo"; negativo = "Saldo a su favor".
  *  - Todo texto se escapa (nombres y observaciones no pueden inyectar HTML).
  */
-import { dinero, fechaCorta, fechaHoraArgentina, numeroComprobante, TIPOS_CC, type FichaCC, type MovimientoCC, type PagoDetalle } from "./cuentas-corrientes.api.js";
+import {
+  dinero, fechaCorta, fechaHoraArgentina, numeroComprobante, numeroCompensacion, TIPOS_CC,
+  type CompensacionDetalle, type FichaCC, type MovimientoCC, type PagoDetalle,
+} from "./cuentas-corrientes.api.js";
 
 export type DatosResumen = {
   empresa: string; cuenta: string; cuit: string | null; desde: string; hasta: string; emitido: string;
@@ -31,6 +34,7 @@ export function desdeMeses(meses: number, hasta: string): string {
 }
 
 const etiqueta = (m: MovimientoCC) => {
+  if (m.compensacion) return `Compensación ${numeroCompensacion(m.compensacion.numero)}`;
   const numero = m.clase === "pago" && !m.importado ? numeroComprobante(m.tipo, m.numero) : m.numero;
   return `${TIPOS_CC[m.tipo] ?? m.tipo}${numero ? ` ${numero}` : ""}`;
 };
@@ -207,6 +211,47 @@ export function htmlRecibo(p: PagoDetalle, empresa: string, emitido = new Date()
 /** Imprime el recibo en una ventana ya abierta en el clic (evita el bloqueo de ventanas emergentes). */
 export function abrirRecibo(p: PagoDetalle, empresa: string, ventana: Window | null = null): boolean {
   return abrirParaImprimir(htmlRecibo(p, empresa), ventana);
+}
+
+/** Comprobante de compensación: facturas de venta contra facturas de compra del mismo tercero. */
+export function htmlCompensacion(k: CompensacionDetalle, empresa: string, emitido = new Date().toISOString().slice(0, 10)): string {
+  const e = escapar;
+  const numero = numeroCompensacion(k.numero);
+  const filas = (l: CompensacionDetalle["ventas"]) => l.map((a) => `<tr><td class="fecha">${e(fechaCorta(a.fecha))}</td>
+      <td>${e(`${TIPOS_CC[a.tipo] ?? a.tipo}${a.numero ? ` ${a.numero}` : ""}`)}</td><td class="num">${e(dinero(a.importe))}</td></tr>`).join("");
+  const tabla = (l: CompensacionDetalle["ventas"]) => `<table><thead><tr><th>Fecha</th><th>Comprobante</th><th class="num">Importe compensado</th></tr></thead>
+      <tbody>${filas(l)}</tbody><tfoot><tr><td></td><td><strong>Total</strong></td><td class="num"><strong>${e(dinero(l.reduce((s, a) => s + a.importe, 0)))}</strong></td></tr></tfoot></table>`;
+  return `<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Compensación ${e(numero)} - ${e(k.nombre)}</title>
+<style>${ESTILOS}
+  .anulado { position: fixed; top: 38%; left: 0; right: 0; text-align: center; font-size: 72pt; font-weight: bold; color: rgba(185, 28, 28, .18); transform: rotate(-20deg); }
+  .motivo { margin: 10px 0; padding: 8px 10px; border: 1.5px solid #b91c1c; color: #b91c1c; border-radius: 8px; }
+  .firmas { margin-top: 56px; display: flex; justify-content: space-between; }
+  .firmas div { width: 220px; border-top: 1px solid #0f172a; text-align: center; padding-top: 4px; font-size: 10pt; }
+</style></head>
+<body>
+  ${k.anulada ? `<div class="anulado">ANULADO</div>` : ""}
+  <header>
+    <div><h1>Compensación ${e(numero)}</h1><div class="empresa">${e(empresa)}</div></div>
+    <div class="meta">Fecha: ${e(fechaCorta(k.fecha))}<br>Emitido: ${e(fechaCorta(emitido))}</div>
+  </header>
+  ${k.anulado ? `<div class="motivo">ANULADA el ${e(fechaCorta((k.anulado.en ?? "").slice(0, 10)))} por ${e(k.anulado.por ?? "")}. Motivo: ${e(k.anulado.motivo ?? "")}</div>` : ""}
+  <div class="cuenta">Con: <strong>${e(k.nombre)}</strong>${k.cuit ? ` &nbsp;·&nbsp; CUIT ${e(k.cuit)}` : ""}</div>
+  <p>Se cancelan entre sí, por el mismo importe, comprobantes que ${e(k.nombre)} nos debía y comprobantes que le debíamos.</p>
+  <div class="saldo"><span>Importe compensado</span><strong>${e(dinero(k.total))}</strong></div>
+  <h2>Lo que nos debía (ventas)</h2>
+  ${tabla(k.ventas)}
+  <h2>Lo que le debíamos (compras)</h2>
+  ${tabla(k.compras)}
+  ${k.observacion ? `<p>Observación: ${e(k.observacion)}</p>` : ""}
+  <div class="firmas"><div>Por ${e(empresa)}</div><div>Por ${e(k.nombre)}</div></div>
+  <footer>Emitido por OPTIMA.</footer>
+</body></html>`;
+}
+
+export function abrirCompensacion(k: CompensacionDetalle, empresa: string, ventana: Window | null = null): boolean {
+  return abrirParaImprimir(htmlCompensacion(k, empresa), ventana);
 }
 
 function abrirParaImprimir(html: string, ventanaAbierta: Window | null = null): boolean {

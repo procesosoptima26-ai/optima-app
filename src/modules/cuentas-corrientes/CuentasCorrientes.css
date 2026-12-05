@@ -98,3 +98,7 @@
 .cc-anulado td { color: var(--optima-muted); background: #fafafa; }
 .cc-tachado { text-decoration: line-through; }
 .cc-etiqueta-anulado { background: #fee2e2; color: #991b1b; }
+
+/* Compensación: los dos lados uno al lado del otro */
+.cc-compensar-lados { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.cc-compensar-lados > div { display: flex; flex-direction: column; gap: 6px; }

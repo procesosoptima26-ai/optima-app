@@ -21,6 +21,7 @@ export type MovimientoCC = {
   aplicaciones: Array<{ id: string; importe: number }>;
   observaciones: ObservacionCC[];
   firmado?: boolean;
+  compensacion?: { id: string; numero: number } | null;
 };
 export type ObservacionCC = {
   id: string; movimiento: string; clase: "documento" | "pago"; texto: string; visibleCliente: boolean;
@@ -29,10 +30,11 @@ export type ObservacionCC = {
 export const LARGO_MAXIMO_OBSERVACION = 1000;
 export type AnuladoCC = { clase: "documento" | "pago"; id: string; tipo: string; numero: string | null; fecha: string; efecto: number;
   importe: number; importado: boolean; medios: string | null; anuladoPor: string | null; anuladoEn: string | null; motivo: string | null;
-  observaciones: ObservacionCC[] };
+  observaciones: ObservacionCC[]; compensacion?: { id: string; numero: number } | null };
 export type FichaCC = {
   cuenta: { id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean };
   saldo: number; aRevisar: MotivoRevision; movimientos: MovimientoCC[]; anulados?: AnuladoCC[]; permisos: PermisosCC;
+  contraparte?: { id: string; rol: string } | null;
   sucursales?: string[];
 };
 
@@ -129,6 +131,22 @@ export const anularDocumento = (documento: string, motivo: string) =>
   enviar<{ documento: string; desaplicadas: number; importeDesaplicado: number }>(URL_DOC, { accion: "anular", documento, motivo });
 export const altaCuenta = (cuerpo: { nombre: string; cuit: string | null; rol: string; condicionIva: string | null; telefono: string | null; email: string | null }) =>
   enviar<{ cuenta: string; nombre: string; terceroExistente: boolean }>(URL_DOC, { accion: "alta_cuenta", ...cuerpo });
+
+// ---------------------------------------------------------------- compensaciones
+const URL_COMP = "/api/cuentas-corrientes?vista=cc-compensacion";
+export type CompensacionDetalle = { id: string; numero: number; fecha: string; total: number; anulada: boolean; observacion: string | null;
+  creadoPor: string; nombre: string; cuit: string | null; anulado: { por: string | null; en: string | null; motivo: string | null } | null;
+  ventas: Array<{ tipo: string; numero: string | null; fecha: string; importe: number }>;
+  compras: Array<{ tipo: string; numero: string | null; fecha: string; importe: number }> };
+export type ResultadoCompensacion = { compensacion: string; numero: number; total: number };
+export const registrarCompensacion = (cuerpo: { cuentaCliente: string; cuentaProveedor: string; fecha: string;
+  aplicacionesCliente: AplicacionCarga[]; aplicacionesProveedor: AplicacionCarga[]; observacion: string | null }) =>
+  enviar<ResultadoCompensacion>(URL_COMP, { accion: "registrar", ...cuerpo });
+export const anularCompensacion = (compensacion: string, motivo: string) =>
+  enviar<ResultadoCompensacion>(URL_COMP, { accion: "anular", compensacion, motivo });
+export const obtenerCompensacion = (id: string) => pedir<{ compensacion: CompensacionDetalle }>(`${URL_COMP}&id=${encodeURIComponent(id)}`);
+/** "COMP-000012". */
+export const numeroCompensacion = (n: number | string | null | undefined) => (n == null || n === "" ? "" : `COMP-${String(n).padStart(6, "0")}`);
 
 /** "REC-000012" para cobros, "OP-000012" para pagos (órdenes de pago). */
 export const numeroComprobante = (sentido: string, numero: number | string | null) =>

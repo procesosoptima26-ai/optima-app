@@ -10,6 +10,7 @@ import { crearPoolEscrituraCC } from "../../lib/pool-escritura-cuentas-corriente
 import { manejarPago } from "../../handlers/cuentas-corrientes/pagos.js";
 import { manejarFirma } from "../../handlers/cuentas-corrientes/firmas.js";
 import { manejarDocumento } from "../../handlers/cuentas-corrientes/documentos.js";
+import { manejarCompensacion } from "../../handlers/cuentas-corrientes/compensaciones.js";
 
 dotenv.config({ path: ".env.local" });
 
@@ -287,6 +288,21 @@ export default async function handler(
             modulos: ["CUENTAS_CORRIENTES"],
             permiso: "cuentasCorrientes.anular",
             capacidadComercial: "cuentas_corrientes.documentos.anular",
+          }),
+          pool: poolEscrituraCuentasCorrientes,
+        });
+      }
+      if (req.query.vista === "cc-compensacion" && req.method === "POST") {
+        return await manejarCompensacion(req, res, {
+          autorizarCarga: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.cargar",
+            capacidadComercial: "cuentas_corrientes.compensaciones.registrar",
+          }),
+          autorizarAnulacion: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.anular",
+            capacidadComercial: "cuentas_corrientes.compensaciones.anular",
           }),
           pool: poolEscrituraCuentasCorrientes,
         });

@@ -3,9 +3,9 @@ import { aCentavos, type AplicacionCarga, type FichaCC, type MedioCarga } from "
 
 export type TipoMedio = MedioCarga["medio"];
 export type FilaMedio = { tipo: TipoMedio; importe: string; sucursal: string; operacion: string; numero: string; banco: string;
-  librador: string; fechaPago: string; detalle: string };
+  librador: string; fechaPago: string; detalle: string; cheque?: string };
 export const NOMBRE_MEDIO: Record<TipoMedio, string> = { efectivo: "Efectivo", transferencia: "Transferencia", cheque: "Cheque",
-  echeq: "Echeq", tarjeta: "Tarjeta", especie: "En especie" };
+  echeq: "Echeq", tarjeta: "Tarjeta", especie: "En especie", cartera: "Cheque de cartera" };
 
 /** Documentos que este cobro/pago puede cancelar: confirmados, con pendiente, del sentido opuesto. */
 export function documentosAplicables(ficha: FichaCC, sentido: "cobro" | "pago") {
@@ -35,11 +35,16 @@ export function armarMedios(filas: readonly FilaMedio[], sentido: "cobro" | "pag
       if (!f.numero.trim() || !f.banco.trim()) return `${n}: completá número y banco.`;
       if (sentido === "cobro") {
         if (!f.librador.trim()) return `${n}: completá quién lo libra.`;
-        out.push({ medio: f.tipo, importe, numero: f.numero.trim(), banco: f.banco.trim(), librador: f.librador.trim() });
+        if (!f.fechaPago) return `${n}: completá la fecha de cobro (la fecha del cheque).`;
+        out.push({ medio: f.tipo, importe, numero: f.numero.trim(), banco: f.banco.trim(), librador: f.librador.trim(), fechaPago: f.fechaPago });
       } else if (f.tipo === "echeq") {
         if (!f.fechaPago) return `${n}: completá la fecha de pago del echeq.`;
         out.push({ medio: "echeq", importe, numero: f.numero.trim(), banco: f.banco.trim(), fechaPago: f.fechaPago });
       } else out.push({ medio: "cheque", importe, numero: f.numero.trim(), banco: f.banco.trim() });
+    } else if (f.tipo === "cartera") {
+      if (sentido !== "pago") return `${n}: los cheques de cartera solo se entregan en pagos.`;
+      if (!f.cheque) return `${n}: elegí el cheque de la cartera.`;
+      out.push({ medio: "cartera", importe, cheque: f.cheque });
     } else if (f.tipo === "tarjeta") out.push({ medio: "tarjeta", importe });
     else { if (!f.detalle.trim()) return `${n}: indicá qué se entregó.`; out.push({ medio: "especie", importe, detalle: f.detalle.trim() }); }
   }

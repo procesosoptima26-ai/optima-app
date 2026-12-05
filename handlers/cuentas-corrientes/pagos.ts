@@ -50,7 +50,9 @@ export type MedioPedido =
   | { medio: "transferencia"; importe: number; operacion: string | null }
   | { medio: "cheque" | "echeq"; importe: number; numero: string; banco: string; librador: string | null; fechaPago: string | null }
   | { medio: "tarjeta"; importe: number }
-  | { medio: "especie"; importe: number; detalle: string };
+  | { medio: "especie"; importe: number; detalle: string }
+  /** Cheque o echeq de la cartera (recibido de un cliente) que se entrega a un proveedor: endoso. */
+  | { medio: "cartera"; importe: number; cheque: string };
 export type AplicacionPedido = { documento: string; importe: number };
 export type PedidoPago =
   | { accion: "registrar"; cuenta: string; sentido: "cobro" | "pago"; fecha: string; medios: MedioPedido[];
@@ -95,9 +97,10 @@ function leerMedio(m: unknown, sentido: "cobro" | "pago"): MedioPedido | null {
       const numero = textoCorto(m.numero, 40), banco = textoCorto(m.banco, 80);
       if (!numero || !banco) return null;
       if (sentido === "cobro") {
+        // Entra a la cartera: hace falta la fecha en que se puede cobrar.
         const librador = textoCorto(m.librador, 120);
-        return claves(m, ["medio", "importe", "numero", "banco", "librador"]) && librador
-          ? { medio: m.medio, importe: m.importe, numero, banco, librador, fechaPago: null } : null;
+        return claves(m, ["medio", "importe", "numero", "banco", "librador", "fechaPago"]) && librador && fechaValida(m.fechaPago)
+          ? { medio: m.medio, importe: m.importe, numero, banco, librador, fechaPago: m.fechaPago } : null;
       }
       if (m.medio === "cheque") {
         return claves(m, ["medio", "importe", "numero", "banco"]) ? { medio: "cheque", importe: m.importe, numero, banco, librador: null, fechaPago: null } : null;
@@ -107,6 +110,9 @@ function leerMedio(m: unknown, sentido: "cobro" | "pago"): MedioPedido | null {
     }
     case "tarjeta":
       return claves(m, ["medio", "importe"]) ? { medio: "tarjeta", importe: m.importe } : null;
+    case "cartera":
+      return sentido === "pago" && claves(m, ["medio", "importe", "cheque"]) && typeof m.cheque === "string" && UUID.test(m.cheque)
+        ? { medio: "cartera", importe: m.importe, cheque: m.cheque } : null;
     case "especie": {
       const detalle = textoCorto(m.detalle, 200);
       return claves(m, ["medio", "importe", "detalle"]) && detalle ? { medio: "especie", importe: m.importe, detalle } : null;
@@ -245,7 +251,7 @@ export async function ejecutarPago(c: ConexionPgNode183, empresa: string,
     const sucursalesUsuario = new Set(autor.sucursales.map((s) => s.toUpperCase()));
     for (const m of p.medios) {
       if (m.medio === "efectivo" && !sucursalesUsuario.has(m.sucursal.toUpperCase())) throw new Respuesta(400, "La sucursal del efectivo no es una de las tuyas.");
-      if (m.medio === "echeq" && m.fechaPago && m.fechaPago < p.fecha) throw new Respuesta(400, "La fecha de pago del echeq no puede ser anterior a la del pago.");
+      if (m.medio === "echeq" && p.sentido === "pago" && m.fechaPago && m.fechaPago < p.fecha) throw new Respuesta(400, "La fecha de pago del echeq no puede ser anterior a la del pago.");
     }
     await bloquearCuenta(c, p.cuenta);
     const efecto = p.sentido === "cobro" ? -1 : 1;
@@ -261,6 +267,23 @@ export async function ejecutarPago(c: ConexionPgNode183, empresa: string,
     [empresa, p.cuenta, p.sentido, efecto, numero, p.fecha, pesos(total), p.observacion, autor.nombre])).rows[0];
     const pagoId = String(pago.id);
     for (const m of p.medios) {
+      if (m.medio === "cartera") {
+        // Endoso: el cheque sale de la cartera y queda entregado a este proveedor.
+        const ch = (await c.query(`SELECT id, tipo, numero, banco, librador, estado, round(importe * 100)::bigint AS importe
+          FROM optima_operativo.cc_cheques_recibidos WHERE id = $1 FOR UPDATE`, [m.cheque])).rows[0];
+        if (!ch) throw new Respuesta(404, "No se encontró el cheque de la cartera.");
+        if (ch.estado !== "en_cartera") throw new Respuesta(409, `El cheque ${String(ch.numero)} ya no está en la cartera.`, "CC_CHEQUE");
+        if (Number(ch.importe) !== m.importe) throw new Respuesta(400, `El cheque ${String(ch.numero)} es por otro importe.`);
+        const medioEndoso = (await c.query(`INSERT INTO optima_operativo.cc_pago_medios (empresa_id, pago_id, medio, importe, referencia, detalle)
+          VALUES ($1, $2, $3, $4::numeric, $5, $6) RETURNING id`,
+        [empresa, pagoId, String(ch.tipo), pesos(m.importe), String(ch.numero),
+          `Endosado (de cartera) · ${String(ch.banco)} · ${String(ch.librador)}`])).rows[0];
+        await c.query(`UPDATE optima_operativo.cc_cheques_recibidos SET estado = 'entregado', entregado_medio_id = $2,
+          estado_cambiado_por = $3 WHERE id = $1`, [m.cheque, String(medioEndoso.id), autor.nombre]);
+        await auditar(c, empresa, "cc_cheques_recibidos", m.cheque, "modificacion", autor.id, { estado: "en_cartera" },
+          { estado: "entregado", pago: pagoId, a: String(cuenta.nombre) }, "cheque endosado a proveedor");
+        continue;
+      }
       const referencia = m.medio === "transferencia" ? m.operacion : m.medio === "cheque" || m.medio === "echeq" ? m.numero : null;
       const detalle = m.medio === "especie" ? m.detalle
         : m.medio === "cheque" || m.medio === "echeq" ? [m.banco, m.librador].filter(Boolean).join(" · ") : null;
@@ -272,6 +295,12 @@ export async function ejecutarPago(c: ConexionPgNode183, empresa: string,
             fecha_emision, fecha_pago, importe) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric)`,
         [empresa, String(medio.id), m.numero, m.banco, String(cuenta.nombre), cuenta.cuit == null ? null : String(cuenta.cuit),
           p.fecha, m.fechaPago, pesos(m.importe)]);
+      }
+      if ((m.medio === "cheque" || m.medio === "echeq") && p.sentido === "cobro") {
+        // Entra a la cartera de cheques recibidos.
+        await c.query(`INSERT INTO optima_operativo.cc_cheques_recibidos (empresa_id, cuenta_id, pago_medio_id, tipo, numero, banco,
+            librador, fecha_recibido, fecha_cobro, importe, creado_por) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::numeric, $11)`,
+        [empresa, p.cuenta, String(medio.id), m.medio, m.numero, m.banco, m.librador, p.fecha, m.fechaPago, pesos(m.importe), autor.nombre]);
       }
     }
     await insertarAplicaciones(c, empresa, p.cuenta, pagoId, p.aplicaciones, autor.nombre);
@@ -311,6 +340,21 @@ export async function ejecutarPago(c: ConexionPgNode183, empresa: string,
 
   // anular
   if (pago.compensacion_id) throw new Respuesta(409, "Este pago es parte de una compensación: se anula desde la compensación.");
+  // Cheques recibidos con este cobro: solo se puede anular si siguen en la cartera (se anulan con el cobro).
+  const usados = (await c.query(`SELECT ch.numero, ch.estado FROM optima_operativo.cc_cheques_recibidos ch
+    JOIN optima_operativo.cc_pago_medios m ON m.id = ch.pago_medio_id WHERE m.pago_id = $1 AND ch.estado NOT IN ('en_cartera', 'anulado')
+    FOR UPDATE OF ch`, [p.pago])).rows;
+  if (usados.length) {
+    const ESTADO: Record<string, string> = { depositado: "depositado", acreditado: "acreditado", rechazado: "rechazado", entregado: "entregado a un proveedor" };
+    throw new Respuesta(409, `No se puede anular: el cheque ${String(usados[0].numero)} ya fue ${ESTADO[String(usados[0].estado)] ?? String(usados[0].estado)}. Primero resolvé el cheque.`, "CC_CHEQUE");
+  }
+  await c.query(`UPDATE optima_operativo.cc_cheques_recibidos ch SET estado = 'anulado', motivo_estado = $2, estado_cambiado_por = $3
+    FROM optima_operativo.cc_pago_medios m WHERE m.id = ch.pago_medio_id AND m.pago_id = $1 AND ch.estado = 'en_cartera'`,
+  [p.pago, `Anulación del cobro: ${p.motivo}`, autor.nombre]);
+  // Cheques de terceros entregados en este pago: vuelven a la cartera.
+  await c.query(`UPDATE optima_operativo.cc_cheques_recibidos ch SET estado = 'en_cartera', motivo_estado = $2, estado_cambiado_por = $3
+    FROM optima_operativo.cc_pago_medios m WHERE m.id = ch.entregado_medio_id AND m.pago_id = $1 AND ch.estado = 'entregado'`,
+  [p.pago, `Vuelve a la cartera: se anuló el pago (${p.motivo})`, autor.nombre]);
   const apls = (await c.query(`UPDATE optima_operativo.cc_aplicaciones SET estado = 'revertida', revertida_en = now(),
       revertida_por = $2, motivo_reversion = $3 WHERE pago_id = $1 AND estado = 'vigente'
     RETURNING documento_id, round(importe * 100)::bigint AS importe`,

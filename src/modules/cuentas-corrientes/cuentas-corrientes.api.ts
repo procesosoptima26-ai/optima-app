@@ -87,6 +87,7 @@ export type MedioCarga =
   | { medio: "efectivo"; importe: number; sucursal: string }
   | { medio: "transferencia"; importe: number; operacion: string | null }
   | { medio: "cheque" | "echeq"; importe: number; numero: string; banco: string; librador?: string; fechaPago?: string }
+  | { medio: "cartera"; importe: number; cheque: string }
   | { medio: "tarjeta"; importe: number }
   | { medio: "especie"; importe: number; detalle: string };
 export type AplicacionCarga = { documento: string; importe: number };
@@ -129,6 +130,21 @@ export function antiguedad(pendientes: ReadonlyArray<{ fecha: string; pendiente:
   }
   return tramos;
 }
+// ---------------------------------------------------------------- cheques recibidos (cartera)
+export type ChequeRecibido = {
+  id: string; tipo: "cheque" | "echeq"; numero: string; banco: string; librador: string; importe: number;
+  fechaRecibido: string; fechaCobro: string; vence: string; estado: string; depositadoEn: string | null; acreditadoEn: string | null;
+  motivo: string | null; cliente: string; cuentaId: string; cobroNumero: number | null; entregadoA: string | null;
+};
+export type AvisoCheques = { cantidad: number; total: number };
+export type ListaCheques = { hoy: string; cheques: ChequeRecibido[]; puedeCargar: boolean;
+  avisos: { paraDepositarHoy: AvisoCheques; proximos7: AvisoCheques; porVencer7: AvisoCheques; vencidos: AvisoCheques; enCartera: AvisoCheques; depositados: AvisoCheques } };
+export const obtenerCheques = () => pedir<ListaCheques>("/api/cuentas-corrientes?vista=cc-cheques");
+export const accionCheque = (cuerpo: { accion: "depositar" | "acreditar"; cheque: string; fecha: string } | { accion: "rechazar" | "volver_cartera"; cheque: string; motivo: string }) =>
+  enviar<{ cheque: string; estado: string }>("/api/cuentas-corrientes?vista=cc-cheque", cuerpo);
+export const ESTADOS_CHEQUE: Record<string, string> = { en_cartera: "En cartera", depositado: "Depositado", acreditado: "Acreditado",
+  rechazado: "Rechazado", entregado: "Entregado", anulado: "Anulado" };
+
 /** El código va después de "#": el navegador no lo manda al servidor ni lo guarda en registros. */
 export const urlFirma = (origen: string, token: string) => `${origen}/firmar.html#t=${token}`;
 const URL_PAGO = "/api/cuentas-corrientes?vista=cc-pago";

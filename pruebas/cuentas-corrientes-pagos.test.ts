@@ -31,7 +31,9 @@ test("valida medios por sentido, centavos enteros y aplicaciones", () => {
   assert.equal(leerPedidoPago({ ...base, aplicaciones: [{ documento: DOC, importe: 20000 }] }), null, "no se aplica más que el total");
   assert.equal(leerPedidoPago({ ...base, aplicaciones: [{ documento: DOC, importe: 1 }, { documento: DOC, importe: 1 }] }), null, "documento repetido");
   // cheques/echeqs: en cobros piden librador; en pagos, el echeq pide fecha de pago
-  assert.ok(leerPedidoPago({ ...base, medios: [{ medio: "echeq", importe: 10000, numero: "123", banco: "Galicia", librador: "Julio" }] }));
+  assert.ok(leerPedidoPago({ ...base, medios: [{ medio: "echeq", importe: 10000, numero: "123", banco: "Galicia", librador: "Julio", fechaPago: "2026-12-20" }] }));
+  assert.equal(leerPedidoPago({ ...base, medios: [{ medio: "echeq", importe: 10000, numero: "123", banco: "Galicia", librador: "Julio" }] }), null,
+    "un cheque recibido entra a la cartera: necesita la fecha de cobro");
   assert.equal(leerPedidoPago({ ...base, sentido: "pago", medios: [{ medio: "echeq", importe: 10000, numero: "123", banco: "Galicia" }] }), null);
   assert.ok(leerPedidoPago({ ...base, sentido: "pago", medios: [{ medio: "echeq", importe: 10000, numero: "123", banco: "Galicia", fechaPago: "2026-12-20" }] }));
   assert.ok(leerPedidoPago({ ...base, medios: [{ medio: "transferencia", importe: 10000, operacion: null }] }));

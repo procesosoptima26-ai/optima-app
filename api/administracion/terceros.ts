@@ -11,6 +11,7 @@ import { hoyArgentina, manejarPago } from "../../handlers/cuentas-corrientes/pag
 import { manejarFirma } from "../../handlers/cuentas-corrientes/firmas.js";
 import { manejarFirmaRemota, manejarLinkFirma } from "../../handlers/cuentas-corrientes/firma-remota.js";
 import { manejarLinkResumen, manejarResumenRemoto } from "../../handlers/cuentas-corrientes/resumen-remoto.js";
+import { manejarCheque } from "../../handlers/cuentas-corrientes/cheques.js";
 import { manejarDocumento } from "../../handlers/cuentas-corrientes/documentos.js";
 import { manejarCompensacion } from "../../handlers/cuentas-corrientes/compensaciones.js";
 
@@ -322,6 +323,16 @@ export default async function handler(
       // PÚBLICO a propósito: la persona que firma no tiene usuario. La protege el código secreto del link.
       if (req.query.vista === "cc-firma-remota") {
         return await manejarFirmaRemota(req, res, { pool: poolEscrituraCuentasCorrientes });
+      }
+      if (req.query.vista === "cc-cheque") {
+        return await manejarCheque(req, res, {
+          autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.cargar",
+            capacidadComercial: "cuentas_corrientes.pagos.registrar",
+          }),
+          pool: poolEscrituraCuentasCorrientes,
+        });
       }
       if (req.query.vista === "cc-resumen-link") {
         return await manejarLinkResumen(req, res, {

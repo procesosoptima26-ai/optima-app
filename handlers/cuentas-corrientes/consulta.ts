@@ -15,6 +15,8 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import type { ConexionPgNode183, PoolPgNode183 } from "../../core/adaptador-pg-node-12c183.js";
 import { esIdEmpresaEstable } from "../../lib/empresa-estable.js";
+import { armarCheques, SQL_CHEQUES } from "./cheques.js";
+import { hoyArgentina } from "./pagos.js";
 import { armarObservacion, type ObservacionPublica } from "./observaciones.js";
 import { leerFirmaVerificada } from "./firmas.js";
 
@@ -184,9 +186,11 @@ JOIN optima_operativo.cc_terceros t ON t.id = c.tercero_id
 WHERE p.id = $1 AND ($2::boolean OR c.rol <> 'socio')`;
 
 const SQL_PAGO_MEDIOS = `
-SELECT m.medio, round(m.importe * 100)::bigint AS importe, m.sucursal, m.referencia, m.detalle, e.fecha_pago, e.estado_manual
+SELECT m.medio, round(m.importe * 100)::bigint AS importe, m.sucursal, m.referencia, m.detalle,
+  coalesce(e.fecha_pago, ch.fecha_cobro) AS fecha_pago, e.estado_manual
 FROM optima_operativo.cc_pago_medios m
 LEFT JOIN optima_operativo.cc_echeqs e ON e.pago_medio_id = m.id
+LEFT JOIN optima_operativo.cc_cheques_recibidos ch ON ch.pago_medio_id = m.id
 WHERE m.pago_id = $1 ORDER BY m.id`;
 
 /** Echeqs que emitimos (pagos confirmados), con fecha de cobro entre $1 y $2. Los anulados/rechazados no se pagan. */
@@ -465,6 +469,10 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
       });
       if (!r) return res.status(404).json({ ok: false, error: "No se encontró la compensación" });
       return res.status(200).json({ ok: true, compensacion: armarCompensacion(r.k, r.lados) });
+    }
+    if (vista === "cc-cheques") {
+      const filas = await enTransaccionLectura(deps.pool, empresa, async (c) => (await c.query(SQL_CHEQUES)).rows);
+      return res.status(200).json({ ok: true, hoy: hoyArgentina(), ...armarCheques(filas, hoyArgentina()), puedeCargar });
     }
     if (vista === "cc-echeqs") {
       const rango = rangoValido(req.query.desde, req.query.hasta);

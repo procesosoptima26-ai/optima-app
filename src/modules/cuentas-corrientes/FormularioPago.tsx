@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  aCentavos, aplicarSaldo, aTextoPesos, dinero, fechaCorta, numeroComprobante, registrarPago, TIPOS_CC,
+  aCentavos, aplicarSaldo, aTextoPesos, dinero, fechaCorta, numeroComprobante, obtenerCheques, registrarPago, TIPOS_CC,
+  type ChequeRecibido,
   type FichaCC, type MedioCarga, type ResultadoPago,
 } from "./cuentas-corrientes.api";
 import { hoyISO } from "./resumen-cuenta";
@@ -58,6 +59,13 @@ export function FormularioPago({ ficha, sentidoInicial, onListo, onCancelar }: {
   const [revisando, setRevisando] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cartera, setCartera] = useState<ChequeRecibido[] | null>(null);
+  const usaCartera = filas.some((f) => f.tipo === "cartera");
+  useEffect(() => {
+    if (!usaCartera || cartera) return;
+    obtenerCheques().then((l) => setCartera(l.cheques.filter((c) => c.estado === "en_cartera")))
+      .catch(() => { setCartera([]); setError("No se pudo leer la cartera de cheques."); });
+  }, [usaCartera, cartera]);
 
   const docs = useMemo(() => (esSocio ? [] : documentosAplicables(ficha, sentido)), [ficha, sentido, esSocio]);
   const total = filas.reduce((s, f) => s + (aCentavos(f.importe) ?? 0), 0);
@@ -107,10 +115,23 @@ export function FormularioPago({ ficha, sentidoInicial, onListo, onCancelar }: {
           <strong>Medios</strong>
           {filas.map((f, i) => (
             <div key={i} className="cc-medio">
-              <select value={f.tipo} onChange={(e) => cambiarFila(i, { tipo: e.target.value as TipoMedio })}>
-                {(Object.keys(NOMBRE_MEDIO) as TipoMedio[]).map((t) => <option key={t} value={t}>{NOMBRE_MEDIO[t]}</option>)}
+              <select value={f.tipo} onChange={(e) => cambiarFila(i, { tipo: e.target.value as TipoMedio, cheque: "" })}>
+                {(Object.keys(NOMBRE_MEDIO) as TipoMedio[]).filter((t) => t !== "cartera" || sentido === "pago")
+                  .map((t) => <option key={t} value={t}>{NOMBRE_MEDIO[t]}</option>)}
               </select>
-              <input inputMode="decimal" placeholder="Importe" value={f.importe} onChange={(e) => cambiarFila(i, { importe: e.target.value })} />
+              <input inputMode="decimal" placeholder="Importe" value={f.importe} readOnly={f.tipo === "cartera"}
+                onChange={(e) => cambiarFila(i, { importe: e.target.value })} />
+              {f.tipo === "cartera" && (
+                <select value={f.cheque ?? ""} onChange={(e) => {
+                  const ch = cartera?.find((c) => c.id === e.target.value);
+                  cambiarFila(i, { cheque: e.target.value, importe: ch ? aTextoPesos(ch.importe) : "" });
+                }}>
+                  <option value="">{cartera === null ? "Cargando cartera…" : cartera.length ? "Elegí el cheque…" : "No hay cheques en cartera"}</option>
+                  {(cartera ?? []).filter((c) => c.id === f.cheque || !filas.some((g) => g.cheque === c.id)).map((c) => (
+                    <option key={c.id} value={c.id}>{c.tipo === "echeq" ? "Echeq" : "Cheque"} {c.numero} · {c.banco} · {c.librador} · cobro {fechaCorta(c.fechaCobro)} · {dinero(c.importe)}</option>
+                  ))}
+                </select>
+              )}
               {f.tipo === "efectivo" && (
                 <select value={f.sucursal} onChange={(e) => cambiarFila(i, { sucursal: e.target.value })}>
                   <option value="">Sucursal…</option>{sucursales.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -121,6 +142,9 @@ export function FormularioPago({ ficha, sentidoInicial, onListo, onCancelar }: {
                 <input placeholder="Número" value={f.numero} onChange={(e) => cambiarFila(i, { numero: e.target.value })} />
                 <input placeholder="Banco" value={f.banco} onChange={(e) => cambiarFila(i, { banco: e.target.value })} />
                 {sentido === "cobro" && <input placeholder="Librador (quién lo emite)" value={f.librador} onChange={(e) => cambiarFila(i, { librador: e.target.value })} />}
+                {sentido === "cobro" && (
+                  <label className="cc-mini">Fecha de cobro <input type="date" value={f.fechaPago} onChange={(e) => cambiarFila(i, { fechaPago: e.target.value })} /></label>
+                )}
                 {sentido === "pago" && f.tipo === "echeq" && (
                   <label className="cc-mini">Fecha de pago <input type="date" value={f.fechaPago} min={fecha} onChange={(e) => cambiarFila(i, { fechaPago: e.target.value })} /></label>
                 )}

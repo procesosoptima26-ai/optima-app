@@ -112,3 +112,6 @@
 .cc-antiguedad > div { display: flex; flex-direction: column; padding: 8px 10px; border: 1px solid var(--optima-border); border-radius: 10px; }
 .cc-antiguedad small { color: var(--optima-muted); font-size: 12px; }
 @media (max-width: 640px) { .cc-antiguedad { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Tarjetas que filtran (cheques recibidos) */
+.cc-tarjeta-boton { text-align: left; cursor: pointer; font: inherit; }

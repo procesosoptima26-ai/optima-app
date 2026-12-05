@@ -125,6 +125,44 @@ FROM optima_operativo.cc_pago_medios m
 LEFT JOIN optima_operativo.cc_echeqs e ON e.pago_medio_id = m.id
 WHERE m.pago_id = $1 ORDER BY m.id`;
 
+/** Echeqs que emitimos (pagos confirmados), con fecha de cobro entre $1 y $2. Los anulados/rechazados no se pagan. */
+const SQL_ECHEQS_A_PAGAR = `
+SELECT e.id, e.fecha_pago, e.numero, e.banco, round(e.importe * 100)::bigint AS importe, e.estado_manual,
+  p.id AS pago_id, p.numero AS pago_numero, p.origen, p.cuenta_id, t.nombre, t.cuit
+FROM optima_operativo.cc_echeqs e
+JOIN optima_operativo.cc_pago_medios m ON m.id = e.pago_medio_id
+JOIN optima_operativo.cc_pagos p ON p.id = m.pago_id
+JOIN optima_operativo.cc_cuentas c ON c.id = p.cuenta_id
+JOIN optima_operativo.cc_terceros t ON t.id = c.tercero_id
+WHERE p.sentido = 'pago' AND p.estado = 'confirmado'
+  AND (e.estado_manual IS NULL OR e.estado_manual = 'aceptado')
+  AND e.fecha_pago BETWEEN $1::date AND $2::date
+  AND ($3::boolean OR c.rol <> 'socio')
+ORDER BY e.fecha_pago, t.nombre, e.numero`;
+
+export type EcheqAPagar = { id: string; fechaPago: string; numero: string; banco: string | null; importe: number; aceptado: boolean;
+  pagoId: string; pagoNumero: number | null; importado: boolean; cuentaId: string; nombre: string; cuit: string | null };
+export function armarEcheqs(filas: readonly Record<string, unknown>[]): { echeqs: EcheqAPagar[]; dias: Array<{ fecha: string; total: number; cantidad: number }>; total: number } {
+  const echeqs = filas.map((f) => ({ id: String(f.id), fechaPago: fecha(f.fecha_pago) ?? "", numero: String(f.numero), banco: texto(f.banco),
+    importe: Number(f.importe), aceptado: f.estado_manual === "aceptado", pagoId: String(f.pago_id),
+    pagoNumero: f.pago_numero == null ? null : Number(f.pago_numero), importado: f.origen !== "optima",
+    cuentaId: String(f.cuenta_id), nombre: String(f.nombre), cuit: texto(f.cuit) }));
+  const porDia = new Map<string, { fecha: string; total: number; cantidad: number }>();
+  for (const e of echeqs) {
+    const d = porDia.get(e.fechaPago) ?? { fecha: e.fechaPago, total: 0, cantidad: 0 };
+    d.total += e.importe; d.cantidad += 1; porDia.set(e.fechaPago, d);
+  }
+  return { echeqs, dias: [...porDia.values()], total: echeqs.reduce((s, e) => s + e.importe, 0) };
+}
+const FECHA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+/** Rango pedido: fechas reales, desde <= hasta, como mucho 93 días. */
+export function rangoValido(desde: unknown, hasta: unknown): { desde: string; hasta: string } | null {
+  if (typeof desde !== "string" || typeof hasta !== "string" || !FECHA_ISO.test(desde) || !FECHA_ISO.test(hasta)) return null;
+  const a = Date.parse(`${desde}T00:00:00Z`), b = Date.parse(`${hasta}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b) || new Date(a).toISOString().slice(0, 10) !== desde || new Date(b).toISOString().slice(0, 10) !== hasta) return null;
+  return a <= b && b - a <= 93 * 86_400_000 ? { desde, hasta } : null;
+}
+
 const SQL_PAGO_APLICACIONES = `
 SELECT d.tipo, d.numero, d.fecha, round(a.importe * 100)::bigint AS importe, a.estado
 FROM optima_operativo.cc_aplicaciones a JOIN optima_operativo.cc_documentos d ON d.id = a.documento_id
@@ -328,6 +366,13 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
         movimientos, permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
         sucursales: [...(autorizado.sucursales ?? [])],
       });
+    }
+    if (vista === "cc-echeqs") {
+      const rango = rangoValido(req.query.desde, req.query.hasta);
+      if (!rango) return res.status(400).json({ ok: false, error: "Revisá las fechas (como mucho 3 meses)." });
+      const filas = await enTransaccionLectura(deps.pool, empresa,
+        async (c) => (await c.query(SQL_ECHEQS_A_PAGAR, [rango.desde, rango.hasta, verSocios])).rows);
+      return res.status(200).json({ ok: true, ...rango, ...armarEcheqs(filas) });
     }
     if (vista === "cc-pago") {
       const id = typeof req.query.pago === "string" ? req.query.pago.toLowerCase() : "";

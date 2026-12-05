@@ -144,6 +144,11 @@ export function aCentavos(texto: string): number | null {
 /** Centavos → texto editable "1234,56". */
 export const aTextoPesos = (c: number) => (c / 100).toFixed(2).replace(".", ",");
 
+export type EcheqAPagar = { id: string; fechaPago: string; numero: string; banco: string | null; importe: number; aceptado: boolean;
+  pagoId: string; pagoNumero: number | null; importado: boolean; cuentaId: string; nombre: string; cuit: string | null };
+export type EcheqsAPagar = { desde: string; hasta: string; echeqs: EcheqAPagar[]; dias: Array<{ fecha: string; total: number; cantidad: number }>; total: number };
+export const obtenerEcheqsAPagar = (desde: string, hasta: string) =>
+  pedir<EcheqsAPagar>(`/api/cuentas-corrientes?vista=cc-echeqs&desde=${encodeURIComponent(desde)}&hasta=${encodeURIComponent(hasta)}`);
 export const obtenerCuentasCC = () => pedir<ListaCC>("/api/cuentas-corrientes?vista=cc-cuentas");
 export const obtenerFichaCC = (id: string) =>
   pedir<FichaCC>(`/api/cuentas-corrientes?vista=cc-ficha&cuenta=${encodeURIComponent(id)}`);

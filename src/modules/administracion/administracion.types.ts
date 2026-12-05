@@ -17,6 +17,7 @@ export type SeccionAdministracion =
   | "documentos"
   | "cuentasCorrientes"
   | "pagos"
+  | "pagosAVencer"
   | "cheques"
   | "bancos"
   | "configuracion";

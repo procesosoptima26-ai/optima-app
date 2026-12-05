@@ -4,6 +4,7 @@ import ResumenAdministracion from "./resumen/ResumenAdministracion";
 import { permiteAccionUI } from "../../config/permisos-vista";
 import TercerosLista from "./Terceros/TercerosLista";
 import ProveedoresPorCompletar from "./Terceros/ProveedoresPorCompletar";
+import PagosAVencer from "./PagosAVencer";
 import "./Administracion.css";
 
 type Props = { usuario: UsuarioSesion };
@@ -14,6 +15,7 @@ const SECCIONES: Array<{ id: SeccionAdministracion; etiqueta: string; abreviatur
   { id: "proveedoresPorCompletar", etiqueta: "Proveedores por completar", abreviatura: "PC" },
   { id: "documentos", etiqueta: "Documentos", abreviatura: "D" },
   { id: "cuentasCorrientes", etiqueta: "Cuentas corrientes", abreviatura: "CC" },
+  { id: "pagosAVencer", etiqueta: "Pagos a vencer", abreviatura: "PV" },
   { id: "pagos", etiqueta: "Cobros y pagos", abreviatura: "$" },
   { id: "cheques", etiqueta: "Cheques", abreviatura: "CH" },
   { id: "bancos", etiqueta: "Bancos", abreviatura: "B" },
@@ -46,6 +48,8 @@ export default function Administracion({ usuario }: Props) {
   };
   const seccionPermitida = (id: SeccionAdministracion) => {
     if (id === "resumen") return puede("administracion.ver");
+    // Los datos salen de Cuentas Corrientes: el servidor exige además el permiso de ver cuentas corrientes.
+    if (id === "pagosAVencer") return puede("administracion.ver");
     // Cuentas corrientes es un módulo independiente; no exponemos su configuración aquí.
     if (id === "cuentasCorrientes") return false;
     return Boolean(permisoSeccion[id] && puede(permisoSeccion[id]!));
@@ -58,6 +62,7 @@ export default function Administracion({ usuario }: Props) {
     }
     if (seccionSegura === "terceros") return <TercerosLista puedeGestionar={puede("administracion.gestionarTerceros")} />;
     if (seccionSegura === "proveedoresPorCompletar") return <ProveedoresPorCompletar />;
+    if (seccionSegura === "pagosAVencer") return <PagosAVencer />;
 
     const contenido = {
       documentos: { titulo: "Documentos", descripcion: "Facturas, remitos, notas de crédito, gastos, sueldos y recibos." },

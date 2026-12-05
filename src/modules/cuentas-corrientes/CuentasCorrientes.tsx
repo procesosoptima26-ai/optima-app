@@ -3,7 +3,7 @@ import {
   aCSV, crearObservacion, descargar, dinero, editarObservacion, eliminarObservacion, ErrorCC, fechaCorta,
   LARGO_MAXIMO_OBSERVACION, leyendaSaldo, obtenerCuentasCC, obtenerFichaCC,
   type MovimientoCC, type ObservacionCC, anularPago, numeroComprobante, obtenerPago, type ResultadoPago,
-  ROLES_CC, TIPOS_CC, fechaHoraArgentina, crearLinkFirma, urlFirma, anularCompensacion, numeroCompensacion, obtenerCompensacion, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
+  ROLES_CC, TIPOS_CC, fechaHoraArgentina, antiguedad, crearLinkResumen, urlResumen, crearLinkFirma, urlFirma, anularCompensacion, numeroCompensacion, obtenerCompensacion, type AnuladoCC, type CuentaCC, type FichaCC, type ListaCC, type MotivoRevision,
 } from "./cuentas-corrientes.api";
 import { abrirCompensacion, abrirRecibo, abrirResumen, armarResumen, desdeMeses, desdePorDefecto, hoyISO } from "./resumen-cuenta";
 import { FormularioAplicar, FormularioPago } from "./FormularioPago";
@@ -14,7 +14,7 @@ import "../administracion/Administracion.css";
 import "./CuentasCorrientes.css";
 
 type Props = { usuario: { empresa: string } };
-type Filtro = "todas" | "cliente" | "proveedor" | "socio" | "conSaldo" | "aRevisar";
+type Filtro = "todas" | "cliente" | "proveedor" | "socio" | "conSaldo" | "aRevisar" | "vencidas";
 
 function claseSaldo(saldo: number, aRevisar: MotivoRevision = null) {
   if (aRevisar) return "cc-monto cc-monto-revisar";
@@ -60,7 +60,7 @@ export default function CuentasCorrientes({ usuario }: Props) {
     const texto = busqueda.trim().toLowerCase();
     return lista.cuentas.filter((c) =>
       (filtro === "todas" || (filtro === "conSaldo" ? c.saldo !== 0 || c.pendientes > 0
-        : filtro === "aRevisar" ? c.aRevisar !== null : c.rol === filtro)) &&
+        : filtro === "aRevisar" ? c.aRevisar !== null : filtro === "vencidas" ? (c.vencido ?? 0) !== 0 : c.rol === filtro)) &&
       (!texto || `${c.nombre} ${c.cuit ?? ""}`.toLowerCase().includes(texto)));
   }, [lista, filtro, busqueda]);
 
@@ -68,6 +68,7 @@ export default function CuentasCorrientes({ usuario }: Props) {
     { id: "conSaldo", etiqueta: "Con saldo" }, { id: "todas", etiqueta: "Todas" },
     { id: "cliente", etiqueta: "Clientes" }, { id: "proveedor", etiqueta: "Proveedores" },
     ...(lista?.permisos.verSocios ? [{ id: "socio" as Filtro, etiqueta: "Socios" }] : []),
+    ...(lista?.totales.cuentasVencidas ? [{ id: "vencidas" as Filtro, etiqueta: `Con vencidas (${lista.totales.cuentasVencidas})` }] : []),
     ...(lista?.totales.cuentasARevisar ? [{ id: "aRevisar" as Filtro, etiqueta: `A revisar (${lista.totales.cuentasARevisar})` }] : []),
   ];
 
@@ -109,6 +110,10 @@ export default function CuentasCorrientes({ usuario }: Props) {
           <section className="adm-summary-grid cc-resumen">
             <article className="adm-summary-card"><span>Te deben</span><strong className="cc-monto-positivo">{dinero(lista.totales.teDeben)}</strong><p>Suma de cuentas a tu favor (sin socios).</p></article>
             <article className="adm-summary-card"><span>Debés</span><strong className="cc-monto-negativo">{dinero(lista.totales.debes)}</strong><p>Suma de cuentas en contra (sin socios).</p></article>
+            {(lista.totales.vencidoACobrar ?? 0) > 0 && (
+              <article className="adm-summary-card"><span>Vencido a cobrar</span><strong className="cc-monto-negativo">{dinero(lista.totales.vencidoACobrar ?? 0)}</strong>
+                <p>Facturas con vencimiento ya pasado que todavía no se cobraron.</p></article>
+            )}
             <article className="adm-summary-card"><span>A revisar</span><strong className="cc-monto-revisar">{dinero(lista.totales.aRevisar)}</strong><p>{lista.totales.cuentasARevisar} cuenta{lista.totales.cuentasARevisar === 1 ? "" : "s"} con pagos o cobros sin factura vinculada.</p></article>
             <article className="adm-summary-card"><span>Cuentas con saldo</span><strong>{lista.cuentas.filter((c) => c.saldo !== 0).length}</strong><p>De {lista.cuentas.length} cuentas activas.</p></article>
           </section>
@@ -158,6 +163,7 @@ function FilaCuenta({ cuenta: c, onAbrir }: { cuenta: CuentaCC; onAbrir: () => v
       <div className="cc-fila-datos">
         {c.pendientes > 0 && <span>{c.pendientes} pendiente{c.pendientes === 1 ? "" : "s"} · desde {fechaCorta(c.masViejo)}</span>}
         {c.sinAplicar > 0 && <span>{dinero(c.sinAplicar)} sin aplicar</span>}
+        {(c.vencido ?? 0) !== 0 && <span className="cc-vencida">{dinero(Math.abs(c.vencido ?? 0))} vencido</span>}
       </div>
       <div className="cc-fila-saldo">
         <small>{leyendaSaldo(c.saldo, c.aRevisar)}</small>
@@ -177,6 +183,7 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   const [desde, setDesde] = useState(desdePorDefecto());
   const [hasta, setHasta] = useState(hoyISO());
   const [avisoResumen, setAvisoResumen] = useState<string | null>(null);
+  const [resumenLink, setResumenLink] = useState<{ url: string; venceEn: string; copiado: boolean } | null>(null);
   const [formulario, setFormulario] = useState<
     | { tipo: "nuevo"; sentido: "cobro" | "pago" } | { tipo: "aplicar"; mov: MovimientoCC } | { tipo: "documento" }
     | { tipo: "aplicarNC"; mov: MovimientoCC } | { tipo: "compensar" } | { tipo: "espera"; mov: MovimientoCC } | { tipo: "anularDoc"; mov: MovimientoCC }
@@ -279,6 +286,15 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
   }
   const pendientes = ficha.movimientos.filter((m) => m.clase === "documento" && m.tipo !== "nota_credito" && m.pendiente > 0);
 
+  async function linkResumen() {
+    if (!ficha) return;
+    if (!desde || !hasta || desde > hasta) { setAvisoResumen("Revisá las fechas: \"desde\" tiene que ser anterior o igual a \"hasta\"."); return; }
+    try {
+      const r = await crearLinkResumen(ficha.cuenta.id, desde, hasta, empresa || "OPTIMA");
+      setResumenLink({ url: urlResumen(window.location.origin, r.token), venceEn: r.venceEn, copiado: false });
+      setAvisoResumen(null);
+    } catch (e) { setAvisoResumen(e instanceof Error ? e.message : "No se pudo generar el link."); }
+  }
   function generarResumen() {
     if (!ficha) return;
     if (!desde || !hasta || desde > hasta) { setAvisoResumen("Revisá las fechas: \"desde\" tiene que ser anterior o igual a \"hasta\"."); return; }
@@ -338,7 +354,24 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
             <label>Desde <input type="date" value={desde} max={hasta} onChange={(e) => setDesde(e.target.value)} /></label>
             <label>Hasta <input type="date" value={hasta} min={desde} onChange={(e) => setHasta(e.target.value)} /></label>
             <button className="adm-soft-button" type="button" onClick={generarResumen}>Generar PDF</button>
+            <button className="adm-soft-button" type="button" onClick={() => void linkResumen()}>Link para WhatsApp</button>
           </div>
+          {resumenLink && (
+            <div className="cc-form-pago">
+              <input className="cc-link-firma" readOnly value={resumenLink.url} onFocus={(e) => e.target.select()} />
+              <p className="cc-ayuda">El cliente lo abre en el celular y puede guardarlo en PDF. Vale hasta el {fechaHoraArgentina(resumenLink.venceEn)} y se puede abrir varias veces.</p>
+              <div className="cc-obs-botones">
+                <button type="button" className="adm-soft-button" onClick={() => {
+                  navigator.clipboard.writeText(resumenLink.url).then(() => setResumenLink({ ...resumenLink, copiado: true }),
+                    () => setAvisoResumen("No se pudo copiar solo: seleccioná el link y copialo a mano."));
+                }}>{resumenLink.copiado ? "¡Copiado!" : "Copiar link"}</button>
+                <a className="adm-soft-button" target="_blank" rel="noopener noreferrer"
+                  href={`https://wa.me/?text=${encodeURIComponent(`Hola, te paso el resumen de tu cuenta con ${empresa || "nosotros"}: ${resumenLink.url}`)}`}>
+                  Abrir WhatsApp
+                </a>
+              </div>
+            </div>
+          )}
           <small>Se abre la ventana de impresión: elegí "Guardar como PDF" como destino.</small>
           {avisoResumen && <div className="cc-obs-error">{avisoResumen}</div>}
         </section>
@@ -434,13 +467,22 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
       {pendientes.length > 0 && (
         <section className="adm-card">
           <p className="adm-card-kicker">PENDIENTES DE CANCELAR</p>
-          <ul className="cc-pendientes">
-            {pendientes.map((m) => (
-              <li key={m.id}>
-                <span>{etiquetaDe.get(m.id)}{m.enEspera ? " · en espera" : ""}</span>
-                <strong>{dinero(m.pendiente)}</strong>
-              </li>
+          <div className="cc-antiguedad">
+            {antiguedad(pendientes.filter((m) => m.efecto === pendientes[0].efecto), hoyISO()).map((t) => (
+              <div key={t.etiqueta}><small>{t.etiqueta}</small><strong>{dinero(t.total)}</strong></div>
             ))}
+          </div>
+          <ul className="cc-pendientes">
+            {pendientes.map((m) => {
+              const vencida = !!m.vencimiento && m.vencimiento < hoyISO();
+              return (
+                <li key={m.id} className={vencida ? "cc-vencida" : undefined}>
+                  <span>{etiquetaDe.get(m.id)}{m.enEspera ? " · en espera" : ""}
+                    {m.vencimiento ? (vencida ? ` · vencida el ${fechaCorta(m.vencimiento)}` : ` · vence el ${fechaCorta(m.vencimiento)}`) : ""}</span>
+                  <strong>{dinero(m.pendiente)}</strong>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -494,6 +536,10 @@ function FichaCuenta({ id, empresa, onVolver }: { id: string; empresa: string; o
                       <div className="cc-detalle">
                         {m.medios && <span>{m.medios}</span>}
                         {m.sucursal && <span>{m.sucursal}</span>}
+                        {m.vencimiento && m.pendiente > 0 && m.clase === "documento" && (
+                          <span className={m.vencimiento < hoyISO() ? "cc-etiqueta cc-etiqueta-anulado" : "cc-etiqueta"}>
+                            {m.vencimiento < hoyISO() ? "Vencida" : "Vence"} {fechaCorta(m.vencimiento)}</span>
+                        )}
                         {m.enEspera && <span className="cc-etiqueta">En espera{m.motivoEspera ? `: ${m.motivoEspera}` : ""}</span>}
                         {m.pendiente > 0 && <span className="cc-etiqueta">{m.clase === "pago" || m.tipo === "nota_credito" ? "Sin aplicar" : "Pendiente"} {dinero(m.pendiente)}</span>}
                         {m.observacion && <span>{m.observacion}</span>}

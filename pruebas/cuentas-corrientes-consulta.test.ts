@@ -49,7 +49,7 @@ test("lista: fija la empresa de la sesión dentro de una transacción de solo le
   assert.equal(f.liberadas(), 1);
   const cuerpo = res.cuerpo as { cuentas: unknown[]; totales: { teDeben: number; debes: number }; permisos: { verSocios: boolean } };
   assert.equal(cuerpo.cuentas.length, 1);
-  assert.deepEqual(cuerpo.totales, { teDeben: 0, debes: 150000, aRevisar: 0, cuentasARevisar: 0 });
+  assert.deepEqual(cuerpo.totales, { teDeben: 0, debes: 150000, aRevisar: 0, cuentasARevisar: 0, vencidoACobrar: 0, vencidoAPagar: 0, cuentasVencidas: 0 });
   assert.equal(cuerpo.permisos.verSocios, false);
   assert.equal(f.consultas[2].params![0], false, "sin verSocios la consulta excluye socios");
 });
@@ -150,7 +150,7 @@ test("armado: totales no mezclan socios; importes fuera de rango fallan", () => 
     { ...base, id: "b", nombre: "B", rol: "socio", saldo: "-9999" },
     { ...base, id: "c", nombre: "C", rol: "proveedor", saldo: "-200" },
   ]);
-  assert.deepEqual(totalizar(cuentas), { teDeben: 500, debes: 200, aRevisar: 0, cuentasARevisar: 0 });
+  assert.deepEqual(totalizar(cuentas), { teDeben: 500, debes: 200, aRevisar: 0, cuentasARevisar: 0, vencidoACobrar: 0, vencidoAPagar: 0, cuentasVencidas: 0 });
   assert.throws(() => armarCuentas([{ ...base, id: "x", nombre: "X", rol: "cliente", saldo: "1e30" }]));
   assert.equal(armarMovimientos([], []).length, 0);
 });
@@ -196,5 +196,5 @@ test("pago a proveedor o cobro de cliente sin factura: va a revisar, no a los to
     { ...base, id: "e", nombre: "Aliprem", rol: "vinculada", saldo: "386350700" },
   ]);
   assert.deepEqual(cuentas.map((c) => c.aRevisar), ["pago_sin_factura", "cobro_sin_factura", null, null, null]);
-  assert.deepEqual(totalizar(cuentas), { teDeben: 603275885 + 386350700, debes: 134681699, aRevisar: 9955773 + 5000, cuentasARevisar: 2 });
+  assert.deepEqual(totalizar(cuentas), { teDeben: 603275885 + 386350700, debes: 134681699, aRevisar: 9955773 + 5000, cuentasARevisar: 2, vencidoACobrar: 0, vencidoAPagar: 0, cuentasVencidas: 0 });
 });

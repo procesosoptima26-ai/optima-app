@@ -4,12 +4,14 @@ export type CuentaCC = {
   id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean; terceroId: string;
   saldo: number; pendientes: number; importePendiente: number; masViejo: string | null; sinAplicar: number;
   aRevisar: MotivoRevision;
+  vencido?: number;
 };
 export type MotivoRevision = "pago_sin_factura" | "cobro_sin_factura" | null;
 export type PermisosCC = { verSocios: boolean; puedeExportar: boolean; puedeCargar?: boolean; puedeAnular?: boolean };
 export type ListaCC = {
   cuentas: CuentaCC[];
-  totales: { teDeben: number; debes: number; aRevisar: number; cuentasARevisar: number };
+  totales: { teDeben: number; debes: number; aRevisar: number; cuentasARevisar: number;
+    vencidoACobrar?: number; vencidoAPagar?: number; cuentasVencidas?: number };
   permisos: PermisosCC;
 };
 
@@ -22,6 +24,7 @@ export type MovimientoCC = {
   observaciones: ObservacionCC[];
   firmado?: boolean;
   compensacion?: { id: string; numero: number } | null;
+  vencimiento?: string | null;
 };
 export type ObservacionCC = {
   id: string; movimiento: string; clase: "documento" | "pago"; texto: string; visibleCliente: boolean;
@@ -112,6 +115,20 @@ export function fechaHoraArgentina(valor: string): string {
 /** Link para firmar a distancia: vale 72 horas y sirve una vez. */
 export const crearLinkFirma = (pago: string, empresaNombre: string) =>
   enviar<{ token: string; venceEn: string; horas: number }>("/api/cuentas-corrientes?vista=cc-firma-link", { pago, empresaNombre });
+/** Link para mandar el resumen de cuenta: vale 7 días y se puede abrir varias veces. */
+export const crearLinkResumen = (cuenta: string, desde: string, hasta: string, empresaNombre: string) =>
+  enviar<{ token: string; venceEn: string; dias: number }>("/api/cuentas-corrientes?vista=cc-resumen-link", { cuenta, desde, hasta, empresaNombre });
+export const urlResumen = (origen: string, token: string) => `${origen}/resumen.html#t=${token}`;
+/** Antigüedad de lo pendiente: 0-30, 31-60, 61-90 y más de 90 días desde la fecha del comprobante. */
+export function antiguedad(pendientes: ReadonlyArray<{ fecha: string; pendiente: number }>, hoy: string) {
+  const tramos = [{ etiqueta: "0 a 30 días", total: 0 }, { etiqueta: "31 a 60 días", total: 0 }, { etiqueta: "61 a 90 días", total: 0 }, { etiqueta: "Más de 90 días", total: 0 }];
+  const dia = (iso: string) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
+  for (const p of pendientes) {
+    const d = Math.floor((dia(hoy) - dia(p.fecha)) / 86_400_000);
+    tramos[d <= 30 ? 0 : d <= 60 ? 1 : d <= 90 ? 2 : 3].total += p.pendiente;
+  }
+  return tramos;
+}
 /** El código va después de "#": el navegador no lo manda al servidor ni lo guarda en registros. */
 export const urlFirma = (origen: string, token: string) => `${origen}/firmar.html#t=${token}`;
 const URL_PAGO = "/api/cuentas-corrientes?vista=cc-pago";
@@ -125,7 +142,7 @@ export const obtenerPago = (id: string) => pedir<{ pago: PagoDetalle }>(`/api/cu
 const URL_DOC = "/api/cuentas-corrientes?vista=cc-documento";
 export type CargaDocumento = { cuenta: string; tipo: string; lado: "emitida" | "recibida" | null; numero: string | null; fecha: string;
   sucursal: string | null; importe: number; desglose: Record<string, number> | null; categoria: string | null;
-  observacion: string | null; aplicaciones: AplicacionCarga[] };
+  observacion: string | null; aplicaciones: AplicacionCarga[]; vencimiento: string | null };
 export const cargarDocumento = (cuerpo: CargaDocumento) =>
   enviar<{ documento: string; efecto: number; aplicado: number }>(URL_DOC, { accion: "cargar", ...cuerpo });
 export const aplicarNotaCredito = (notaCredito: string, aplicaciones: AplicacionCarga[]) =>

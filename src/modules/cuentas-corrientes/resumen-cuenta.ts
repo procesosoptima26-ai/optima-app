@@ -17,7 +17,8 @@ export type DatosResumen = {
   empresa: string; cuenta: string; cuit: string | null; desde: string; hasta: string; emitido: string;
   saldoAnterior: number; saldoFinal: number;
   movimientos: Array<{ fecha: string; detalle: string; debe: number; haber: number; saldo: number; notas: string[] }>;
-  pendientes: Array<{ fecha: string; detalle: string; importe: number; pendiente: number; dias: number }>;
+  pendientes: Array<{ fecha: string; detalle: string; importe: number; pendiente: number; dias: number;
+    vencimiento?: string | null; vencida?: boolean }>;
 };
 
 /** Días entre dos fechas AAAA-MM-DD (antigüedad de un pendiente a la fecha de corte). */
@@ -67,11 +68,13 @@ export function armarResumen(ficha: FichaCC, empresa: string, desde: string, has
     // Pendientes a la fecha "hasta": deudas del período o anteriores que siguen abiertas.
     pendientes: hastaFin
       .filter((m) => m.clase === "documento" && m.tipo !== "nota_credito" && m.pendiente > 0)
-      .map((m) => ({ fecha: m.fecha, detalle: etiqueta(m), importe: m.importe, pendiente: m.pendiente, dias: diasEntre(m.fecha, hasta) })),
+      .map((m) => ({ fecha: m.fecha, detalle: etiqueta(m), importe: m.importe, pendiente: m.pendiente, dias: diasEntre(m.fecha, hasta),
+        vencimiento: m.vencimiento ?? null, vencida: !!m.vencimiento && m.vencimiento < hasta })),
   };
 }
 
 const ESTILOS = `
+  tr.vencida td { color: #b91c1c; }
   @page { size: A4; margin: 16mm 14mm; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Arial, Helvetica, sans-serif; font-size: 11.5pt; color: #0f172a; }
@@ -114,8 +117,10 @@ export function htmlResumen(d: DatosResumen): string {
         <td class="num">${m.haber ? e(dinero(m.haber)) : ""}</td>
         <td class="num">${e(dinero(m.saldo))}</td>
       </tr>`).join("");
+  const conVto = d.pendientes.some((p) => p.vencimiento);
   const pend = d.pendientes.map((p) => `
-      <tr><td class="fecha">${e(fechaCorta(p.fecha))}</td><td>${e(p.detalle)}</td>
+      <tr${p.vencida ? ' class="vencida"' : ""}><td class="fecha">${e(fechaCorta(p.fecha))}</td><td>${e(p.detalle)}</td>
+        ${conVto ? `<td class="fecha">${p.vencimiento ? e(fechaCorta(p.vencimiento)) + (p.vencida ? " (vencida)" : "") : ""}</td>` : ""}
         <td class="num">${e(dinero(p.importe))}</td><td class="num">${e(dinero(p.pendiente))}</td><td class="num">${p.dias}</td></tr>`).join("");
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
@@ -129,7 +134,7 @@ export function htmlResumen(d: DatosResumen): string {
   <div class="cuenta"><strong>${e(d.cuenta)}</strong>${d.cuit ? ` &nbsp;·&nbsp; CUIT ${e(d.cuit)}` : ""}</div>
   <div class="saldo"><span>${leyenda(d.saldoFinal)} al ${e(fechaCorta(d.hasta))}</span><strong>${e(dinero(Math.abs(d.saldoFinal)))}</strong></div>
   <h2>Comprobantes pendientes</h2>
-  ${d.pendientes.length ? `<table><thead><tr><th>Fecha</th><th>Comprobante</th><th class="num">Importe</th><th class="num">Pendiente</th><th class="num">Días</th></tr></thead><tbody>${pend}</tbody></table>`
+  ${d.pendientes.length ? `<table><thead><tr><th>Fecha</th><th>Comprobante</th>${conVto ? "<th>Vence</th>" : ""}<th class="num">Importe</th><th class="num">Pendiente</th><th class="num">Días</th></tr></thead><tbody>${pend}</tbody></table>`
     : `<p class="vacio">No hay comprobantes pendientes.</p>`}
   <h2>Movimientos del período</h2>
   <table><thead><tr><th>Fecha</th><th>Detalle</th><th class="num">Debe</th><th class="num">Haber</th><th class="num">Saldo</th></tr></thead>

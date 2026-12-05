@@ -52,7 +52,7 @@ const fecha = (v: unknown): string | null => {
 // ---------------------------------------------------------------- SQL
 const SQL_CUENTAS = `
 WITH docs AS (
-  SELECT d.cuenta_id, d.tipo, d.efecto, d.fecha, round(d.importe * 100)::bigint AS imp,
+  SELECT d.cuenta_id, d.tipo, d.efecto, d.fecha, d.vencimiento, round(d.importe * 100)::bigint AS imp,
     coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
               WHERE a.estado = 'vigente' AND CASE WHEN d.tipo = 'nota_credito'
                 THEN a.nota_credito_id = d.id ELSE a.documento_id = d.id END), 0)::bigint AS aplicado
@@ -71,6 +71,10 @@ SELECT c.id, t.nombre, t.cuit, c.rol, c.compensable, c.tercero_id,
      AND docs.tipo = ANY($2::text[]) AND docs.imp > docs.aplicado)::bigint AS importe_pendiente,
   (SELECT min(fecha) FROM docs WHERE docs.cuenta_id = c.id AND c.rol <> 'socio'
      AND docs.tipo = ANY($2::text[]) AND docs.imp > docs.aplicado) AS mas_viejo,
+  -- Vencido: lo pendiente de comprobantes con vencimiento anterior a hoy (hora de Argentina).
+  (SELECT coalesce(sum(docs.efecto * (docs.imp - docs.aplicado)), 0) FROM docs WHERE docs.cuenta_id = c.id AND c.rol <> 'socio'
+     AND docs.tipo = ANY($2::text[]) AND docs.imp > docs.aplicado
+     AND docs.vencimiento < (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date)::bigint AS vencido,
   ((SELECT coalesce(sum(tot - aplicado), 0) FROM pagos WHERE pagos.cuenta_id = c.id AND tot > aplicado)
    + (SELECT coalesce(sum(imp - aplicado), 0) FROM docs WHERE docs.cuenta_id = c.id
         AND docs.tipo = 'nota_credito' AND imp > aplicado))::bigint AS sin_aplicar
@@ -90,7 +94,7 @@ SELECT 'documento' AS clase, d.id, d.tipo, d.numero, d.fecha, d.efecto, round(d.
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.estado = 'vigente' AND CASE WHEN d.tipo = 'nota_credito'
               THEN a.nota_credito_id = d.id ELSE a.documento_id = d.id END), 0)::bigint AS aplicado,
-  d.creado_en, false AS firmado, NULL::uuid AS compensacion_id, NULL::integer AS comp_numero
+  d.creado_en, false AS firmado, NULL::uuid AS compensacion_id, NULL::integer AS comp_numero, d.vencimiento
 FROM optima_operativo.cc_documentos d WHERE d.cuenta_id = $1 AND d.estado = 'confirmado'
 UNION ALL
 SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total * 100)::bigint,
@@ -100,7 +104,7 @@ SELECT 'pago', p.id, p.sentido, p.numero::text, p.fecha, p.efecto, round(p.total
   coalesce((SELECT round(sum(a.importe) * 100) FROM optima_operativo.cc_aplicaciones a
             WHERE a.pago_id = p.id AND a.estado = 'vigente'), 0)::bigint,
   p.creado_en, EXISTS (SELECT 1 FROM optima_operativo.cc_firmas f WHERE f.pago_id = p.id),
-  p.compensacion_id, (SELECT k.numero FROM optima_operativo.cc_compensaciones k WHERE k.id = p.compensacion_id)
+  p.compensacion_id, (SELECT k.numero FROM optima_operativo.cc_compensaciones k WHERE k.id = p.compensacion_id), NULL::date
 FROM optima_operativo.cc_pagos p WHERE p.cuenta_id = $1 AND p.estado = 'confirmado'
 ORDER BY fecha, creado_en, id`;
 
@@ -281,9 +285,31 @@ export async function leerPagoDetalle(c: ConexionPgNode183, id: string, verSocio
   return { ...armarPago(pago, medios, apls, saldo), firma };
 }
 
+/** Ficha de una cuenta: movimientos con saldo acumulado, anulados y la cuenta para compensar. */
+export async function leerFichaCuenta(c: ConexionPgNode183, id: string, verSocios: boolean) {
+  const cuenta = (await c.query(SQL_CUENTA, [id, verSocios])).rows[0];
+  if (!cuenta) return null;
+  const movs = (await c.query(SQL_MOVIMIENTOS, [id])).rows;
+  const apls = (await c.query(SQL_APLICACIONES, [id])).rows;
+  const obs = (await c.query(SQL_OBSERVACIONES, [id])).rows;
+  const anulados = (await c.query(SQL_ANULADOS, [id])).rows;
+  const contraparte = (await c.query(SQL_CONTRAPARTE, [id])).rows[0] ?? null;
+  const movimientos = armarMovimientos(movs, apls, String(cuenta.rol) === "socio", obs);
+  const saldo = movimientos.length ? movimientos[movimientos.length - 1].saldo : 0;
+  return {
+    cuenta: { id: String(cuenta.id), nombre: String(cuenta.nombre), cuit: texto(cuenta.cuit),
+      rol: String(cuenta.rol), compensable: cuenta.compensable === true },
+    aRevisar: motivoRevision(String(cuenta.rol), saldo), saldo,
+    movimientos, anulados: armarAnulados(anulados, obs),
+    contraparte: contraparte ? { id: String(contraparte.id), rol: String(contraparte.rol) } : null,
+  };
+}
+
 export type CuentaListada = {
   id: string; nombre: string; cuit: string | null; rol: string; compensable: boolean; terceroId: string;
   saldo: number; pendientes: number; importePendiente: number; masViejo: string | null; sinAplicar: number;
+  /** Pendiente de comprobantes ya vencidos (con signo: + nos deben, − debemos). */
+  vencido: number;
   /** "pago_sin_factura" | "cobro_sin_factura" | null: saldo al revés de lo esperable para el rol. */
   aRevisar: "pago_sin_factura" | "cobro_sin_factura" | null;
 };
@@ -301,7 +327,7 @@ export function armarCuentas(filas: readonly Record<string, unknown>[]): CuentaL
     id: String(f.id), nombre: String(f.nombre), cuit: texto(f.cuit), rol: String(f.rol),
     compensable: f.compensable === true, terceroId: String(f.tercero_id),
     saldo: entero(f.saldo), pendientes: entero(f.pendientes), importePendiente: entero(f.importe_pendiente),
-    masViejo: fecha(f.mas_viejo), sinAplicar: entero(f.sin_aplicar),
+    masViejo: fecha(f.mas_viejo), sinAplicar: entero(f.sin_aplicar), vencido: entero(f.vencido),
     aRevisar: motivoRevision(String(f.rol), entero(f.saldo)),
   }));
 }
@@ -309,13 +335,14 @@ export function armarCuentas(filas: readonly Record<string, unknown>[]): CuentaL
 /** Totales: lo que te deben (saldos positivos) y lo que debés (negativos), sin socios.
  *  Las cuentas "a revisar" (pagos/cobros sin factura) van aparte: no son deudas reales. */
 export function totalizar(cuentas: readonly CuentaListada[]) {
-  let teDeben = 0, debes = 0, aRevisar = 0, cuentasARevisar = 0;
+  let teDeben = 0, debes = 0, aRevisar = 0, cuentasARevisar = 0, vencidoACobrar = 0, vencidoAPagar = 0, cuentasVencidas = 0;
   for (const c of cuentas) {
     if (c.rol === "socio") continue;
+    if (c.vencido) { cuentasVencidas++; if (c.vencido > 0) vencidoACobrar += c.vencido; else vencidoAPagar -= c.vencido; }
     if (c.aRevisar) { aRevisar += Math.abs(c.saldo); cuentasARevisar++; continue; }
     if (c.saldo > 0) teDeben += c.saldo; else debes -= c.saldo;
   }
-  return { teDeben, debes, aRevisar, cuentasARevisar };
+  return { teDeben, debes, aRevisar, cuentasARevisar, vencidoACobrar, vencidoAPagar, cuentasVencidas };
 }
 
 export type MovimientoFicha = {
@@ -327,6 +354,7 @@ export type MovimientoFicha = {
   observaciones: ObservacionPublica[];
   firmado: boolean;
   compensacion: { id: string; numero: number } | null;
+  vencimiento: string | null;
 };
 const compensacionDe = (f: Record<string, unknown>) =>
   f.compensacion_id ? { id: String(f.compensacion_id), numero: Number(f.comp_numero) } : null;
@@ -369,6 +397,7 @@ export function armarMovimientos(
       observaciones: obsPorMovimiento.get(id) ?? [],
       firmado: f.firmado === true,
       compensacion: compensacionDe(f),
+      vencimiento: fecha(f.vencimiento),
     };
   });
 }
@@ -422,28 +451,10 @@ export async function manejarCuentasCorrientes(req: VercelRequest, res: VercelRe
     if (vista === "cc-ficha") {
       const id = typeof req.query.cuenta === "string" ? req.query.cuenta.toLowerCase() : "";
       if (!UUID.test(id)) return res.status(400).json({ ok: false, error: "Cuenta inválida" });
-      const r = await enTransaccionLectura(deps.pool, empresa, async (c) => {
-        const cuenta = (await c.query(SQL_CUENTA, [id, verSocios])).rows[0];
-        if (!cuenta) return null;
-        const movs = (await c.query(SQL_MOVIMIENTOS, [id])).rows;
-        const apls = (await c.query(SQL_APLICACIONES, [id])).rows;
-        const obs = (await c.query(SQL_OBSERVACIONES, [id])).rows;
-        const anulados = (await c.query(SQL_ANULADOS, [id])).rows;
-        const contraparte = (await c.query(SQL_CONTRAPARTE, [id])).rows[0] ?? null;
-        return { cuenta, movs, apls, obs, anulados, contraparte };
-      });
-      if (!r) return res.status(404).json({ ok: false, error: "No se encontró la cuenta" });
-      const movimientos = armarMovimientos(r.movs, r.apls, String(r.cuenta.rol) === "socio", r.obs);
-      return res.status(200).json({
-        ok: true,
-        cuenta: { id: String(r.cuenta.id), nombre: String(r.cuenta.nombre), cuit: texto(r.cuenta.cuit),
-          rol: String(r.cuenta.rol), compensable: r.cuenta.compensable === true },
-        aRevisar: motivoRevision(String(r.cuenta.rol), movimientos.length ? movimientos[movimientos.length - 1].saldo : 0),
-        saldo: movimientos.length ? movimientos[movimientos.length - 1].saldo : 0,
-        movimientos, anulados: armarAnulados(r.anulados, r.obs),
-        contraparte: r.contraparte ? { id: String(r.contraparte.id), rol: String(r.contraparte.rol) } : null, permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
-        sucursales: [...(autorizado.sucursales ?? [])],
-      });
+      const ficha = await enTransaccionLectura(deps.pool, empresa, (c) => leerFichaCuenta(c, id, verSocios));
+      if (!ficha) return res.status(404).json({ ok: false, error: "No se encontró la cuenta" });
+      return res.status(200).json({ ok: true, ...ficha, permisos: { verSocios, puedeExportar, puedeCargar, puedeAnular },
+        sucursales: [...(autorizado.sucursales ?? [])] });
     }
     if (vista === "cc-compensacion") {
       const id = typeof req.query.id === "string" ? req.query.id.toLowerCase() : "";

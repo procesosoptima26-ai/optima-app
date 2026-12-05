@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="referrer" content="no-referrer"/>
+  <meta name="robots" content="noindex, nofollow"/>
+  <title>Resumen de cuenta | OPTIMA</title>
+  <style>
+    :root{font-family:Inter,Arial,system-ui,sans-serif;background:#f4f7fa;color:#0D1B2A}
+    body{min-height:100vh;display:grid;place-items:center;margin:0;padding:24px;box-sizing:border-box}
+    main{width:min(460px,100%);background:white;border:1px solid #dbe4ea;border-radius:16px;padding:26px;box-sizing:border-box;box-shadow:0 8px 30px #0001}
+    h1{font-size:22px;margin:4px 0 10px}.hint{color:#52616f;font-size:14px}.error{color:#a01515}
+  </style>
+</head>
+<body>
+  <main>
+    <p class="hint">OPTIMA</p>
+    <h1>Resumen de cuenta</h1>
+    <p id="estado" role="status" aria-live="polite">Cargando…</p>
+  </main>
+  <script>
+  (function () {
+    'use strict';
+    // El código viene después de "#": nunca viaja en la dirección al servidor.
+    var token = (location.hash.match(/^#t=([A-Za-z0-9._-]{20,120})$/) || [])[1] || '';
+    function error(texto) { var e = document.getElementById('estado'); e.textContent = texto; e.className = 'error'; }
+    if (!token) { error('Este link no es válido. Pedí uno nuevo a quien te lo mandó.'); return; }
+    fetch('/api/cuentas-corrientes?vista=cc-resumen-remoto', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ t: token }), credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { estado: r.status, d: d || {} }; }); })
+      .then(function (x) {
+        var d = x.d;
+        if (d.ok !== true || typeof d.html !== 'string') {
+          error(typeof d.error === 'string' ? d.error : 'No se pudo abrir el resumen (' + x.estado + '). Probá de nuevo en un rato.');
+          return;
+        }
+        // El resumen es el MISMO que el PDF de OPTIMA (el servidor ya escapó todos los textos).
+        document.open(); document.write(d.html); document.close();
+        // Ajuste solo para la pantalla del celular (la impresión/PDF queda igual que siempre).
+        var meta = document.createElement('meta'); meta.name = 'viewport'; meta.content = 'width=device-width, initial-scale=1';
+        document.head.appendChild(meta);
+        var ajuste = document.createElement('style');
+        ajuste.textContent = '@media screen{body{padding:12px;font-size:14px}header{gap:10px}' +
+          'table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}td,th{white-space:nowrap;padding:5px 4px}td:nth-child(2){white-space:normal;min-width:110px}h1{font-size:20px}}';
+        document.head.appendChild(ajuste);
+        var barra = document.createElement('div');
+        barra.className = 'barra-optima';
+        barra.innerHTML = '<style>.barra-optima{position:sticky;top:0;display:flex;gap:10px;justify-content:flex-end;padding:10px;background:#f4f7fa;border-bottom:1px solid #dbe4ea;font-family:Arial,sans-serif}' +
+          '.barra-optima button{font:inherit;padding:10px 14px;border:0;border-radius:8px;background:#0D1B2A;color:#fff;cursor:pointer}' +
+          '@media print{.barra-optima{display:none}}</style>';
+        var boton = document.createElement('button');
+        boton.type = 'button'; boton.textContent = 'Guardar en PDF / Imprimir';
+        boton.addEventListener('click', function () { window.print(); });
+        barra.appendChild(boton);
+        document.body.insertBefore(barra, document.body.firstChild);
+      })
+      .catch(function () { error('No se pudo conectar. Revisá tu conexión y probá de nuevo.'); });
+  })();
+  </script>
+</body>
+</html>

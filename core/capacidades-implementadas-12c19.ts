@@ -49,4 +49,7 @@ export const CAPACIDADES_OPERATIVAS_12C19: readonly DefinicionCapacidadComercial
     permiso: "cuentasCorrientes.cargar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
   { id: "cuentas_corrientes.compensaciones.anular", modulo: "CUENTAS_CORRIENTES", submodulo: null,
     permiso: "cuentasCorrientes.anular", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
+  // Etapa 4: mandar el resumen de cuenta por link (permiso EXPORTAR, igual que el PDF).
+  { id: "cuentas_corrientes.resumen.compartir", modulo: "CUENTAS_CORRIENTES", submodulo: null,
+    permiso: "cuentasCorrientes.exportar", nivelMinimoModulo: "ESENCIAL", nivelMinimoSubmodulo: null },
 ]);

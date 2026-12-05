@@ -104,7 +104,7 @@ function leerAplicaciones(v: unknown): AplicacionPedido[] | null {
 export type PedidoDocumento =
   | { accion: "cargar"; cuenta: string; tipo: string; lado: "emitida" | "recibida" | null; numero: string | null; fecha: string;
       sucursal: string | null; importe: number; desglose: Desglose | null; categoria: string | null; observacion: string | null;
-      aplicaciones: AplicacionPedido[] }
+      aplicaciones: AplicacionPedido[]; vencimiento: string | null }
   | { accion: "aplicar_nc"; notaCredito: string; aplicaciones: AplicacionPedido[] }
   | { accion: "espera"; documento: string; enEspera: boolean; motivo: string | null }
   | { accion: "anular"; documento: string; motivo: string }
@@ -116,7 +116,7 @@ export function leerPedidoDocumento(cuerpo: unknown): PedidoDocumento | string |
   const c = cuerpo;
   if (c.accion === "cargar") {
     if (!claves(c, ["accion", "cuenta", "tipo", "fecha", "importe", "aplicaciones"],
-      ["lado", "numero", "sucursal", "desglose", "categoria", "observacion"])) return null;
+      ["lado", "numero", "sucursal", "desglose", "categoria", "observacion", "vencimiento"])) return null;
     if (typeof c.cuenta !== "string" || !UUID.test(c.cuenta) || typeof c.tipo !== "string" || !fechaValida(c.fecha) ||
       !centavos(c.importe)) return null;
     const lado = c.lado == null ? null : c.lado === "emitida" || c.lado === "recibida" ? c.lado : undefined;
@@ -151,12 +151,18 @@ export function leerPedidoDocumento(cuerpo: unknown): PedidoDocumento | string |
       desglose = d;
     }
     if (FACTURAS.includes(c.tipo) && !desglose) return "Las facturas necesitan el desglose de impuestos.";
+    let vencimiento: string | null = null;
+    if (c.vencimiento != null && c.vencimiento !== "") {
+      if (!fechaValida(c.vencimiento) || c.tipo === "nota_credito") return null;
+      if ((c.vencimiento as string) < (c.fecha as string)) return "El vencimiento no puede ser anterior a la fecha del comprobante.";
+      vencimiento = c.vencimiento as string;
+    }
     const aplicaciones = leerAplicaciones(c.aplicaciones);
     if (!aplicaciones) return null;
     if (aplicaciones.length && c.tipo !== "nota_credito") return null;
     if (aplicaciones.reduce((s, a) => s + a.importe, 0) > c.importe) return "Lo aplicado supera el importe de la nota de crédito.";
     return { accion: "cargar", cuenta: c.cuenta, tipo: c.tipo, lado, numero, fecha: c.fecha as string, sucursal, importe: c.importe,
-      desglose, categoria, observacion, aplicaciones };
+      desglose, categoria, observacion, aplicaciones, vencimiento };
   }
   if (c.accion === "aplicar_nc") {
     if (!claves(c, ["accion", "notaCredito", "aplicaciones"]) || typeof c.notaCredito !== "string" || !UUID.test(c.notaCredito)) return null;
@@ -262,9 +268,9 @@ export async function ejecutarDocumento(c: ConexionPgNode183, empresa: string, a
       controlarAplicaciones(p.aplicaciones, await pendientesAplicables(c, p.cuenta, efecto), p.importe);
     }
     const doc = (await c.query(`INSERT INTO optima_operativo.cc_documentos
-      (empresa_id, cuenta_id, tipo, efecto, numero, fecha, sucursal, categoria, importe, estado, observacion, origen, creado_por)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric, 'confirmado', $10, 'optima', $11) RETURNING id`,
-    [empresa, p.cuenta, p.tipo, efecto, p.numero, p.fecha, p.sucursal, p.categoria, pesos(p.importe), p.observacion, autor.nombre])).rows[0];
+      (empresa_id, cuenta_id, tipo, efecto, numero, fecha, sucursal, categoria, importe, estado, observacion, origen, creado_por, vencimiento)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric, 'confirmado', $10, 'optima', $11, $12) RETURNING id`,
+    [empresa, p.cuenta, p.tipo, efecto, p.numero, p.fecha, p.sucursal, p.categoria, pesos(p.importe), p.observacion, autor.nombre, p.vencimiento])).rows[0];
     const id = String(doc.id);
     if (p.desglose) {
       const d = p.desglose;

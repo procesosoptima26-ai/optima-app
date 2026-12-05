@@ -7,9 +7,10 @@ import { manejarCuentasCorrientes } from "../../handlers/cuentas-corrientes/cons
 import { crearPoolLecturaCC } from "../../lib/pool-lectura-cuentas-corrientes.js";
 import { manejarObservacion } from "../../handlers/cuentas-corrientes/observaciones.js";
 import { crearPoolEscrituraCC } from "../../lib/pool-escritura-cuentas-corrientes.js";
-import { manejarPago } from "../../handlers/cuentas-corrientes/pagos.js";
+import { hoyArgentina, manejarPago } from "../../handlers/cuentas-corrientes/pagos.js";
 import { manejarFirma } from "../../handlers/cuentas-corrientes/firmas.js";
 import { manejarFirmaRemota, manejarLinkFirma } from "../../handlers/cuentas-corrientes/firma-remota.js";
+import { manejarLinkResumen, manejarResumenRemoto } from "../../handlers/cuentas-corrientes/resumen-remoto.js";
 import { manejarDocumento } from "../../handlers/cuentas-corrientes/documentos.js";
 import { manejarCompensacion } from "../../handlers/cuentas-corrientes/compensaciones.js";
 
@@ -321,6 +322,20 @@ export default async function handler(
       // PÚBLICO a propósito: la persona que firma no tiene usuario. La protege el código secreto del link.
       if (req.query.vista === "cc-firma-remota") {
         return await manejarFirmaRemota(req, res, { pool: poolEscrituraCuentasCorrientes });
+      }
+      if (req.query.vista === "cc-resumen-link") {
+        return await manejarLinkResumen(req, res, {
+          autorizar: (rq, rs) => exigirAutorizacion(rq, rs, {
+            modulos: ["CUENTAS_CORRIENTES"],
+            permiso: "cuentasCorrientes.exportar",
+            capacidadComercial: "cuentas_corrientes.resumen.compartir",
+          }),
+          pool: poolEscrituraCuentasCorrientes,
+        });
+      }
+      // PÚBLICO a propósito (solo lectura): lo abre el cliente. Lo protege el código secreto del link.
+      if (req.query.vista === "cc-resumen-remoto") {
+        return await manejarResumenRemoto(req, res, { pool: poolCuentasCorrientes, hoy: hoyArgentina });
       }
       if (req.query.vista === "cc-firma") {
         return await manejarFirma(req, res, {

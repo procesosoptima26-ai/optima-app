@@ -32,6 +32,7 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
   const [importeTexto, setImporteTexto] = useState("");
   const [desglose, setDesglose] = useState<Partial<Record<CampoDesglose, string>>>({});
   const [categoria, setCategoria] = useState("");
+  const [vencimiento, setVencimiento] = useState("");
   const [observacion, setObservacion] = useState("");
   const [aplicaciones, setAplicaciones] = useState<Record<string, string>>({});
   const [revisando, setRevisando] = useState(false);
@@ -58,6 +59,7 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
     if (nota && !lado) return "Indicá si la nota la emitimos nosotros o la recibimos.";
     if (!fecha || fecha > hoyISO()) return "La fecha no puede ser posterior a hoy.";
     if (!importe) return "Escribí el importe total.";
+    if (vencimiento && tipo !== "nota_credito" && vencimiento < fecha) return "El vencimiento no puede ser anterior a la fecha del comprobante.";
     let num: string | null = numero.trim() || null;
     if (LLEVA_NUMERO_FISCAL(tipo)) {
       num = normalizarNumero(numero);
@@ -69,7 +71,8 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
     const apls = tipo === "nota_credito" ? armarAplicaciones(aplicaciones, docsNC, importe) : [];
     if (typeof apls === "string") return apls;
     return { cuenta: ficha.cuenta.id, tipo, lado, numero: num, fecha, sucursal: sucursal || null, importe,
-      desglose: d as Record<string, number> | null, categoria: categoria || null, observacion: observacion.trim() || null, aplicaciones: apls };
+      desglose: d as Record<string, number> | null, categoria: categoria || null, observacion: observacion.trim() || null, aplicaciones: apls,
+      vencimiento: tipo !== "nota_credito" && vencimiento ? vencimiento : null };
   }
   const pedido = armar();
 
@@ -120,6 +123,9 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
                 onChange={(e) => setNumero(e.target.value)} onBlur={() => { const n = normalizarNumero(numero); if (n && LLEVA_NUMERO_FISCAL(tipo)) setNumero(n); }} />
             </label>
             <label>Fecha <input type="date" value={fecha} max={hoyISO()} onChange={(e) => setFecha(e.target.value)} /></label>
+            {tipo !== "nota_credito" && (
+              <label>Vencimiento (opcional) <input type="date" value={vencimiento} min={fecha} onChange={(e) => setVencimiento(e.target.value)} /></label>
+            )}
             <label>Importe total <input inputMode="decimal" placeholder="0,00" value={importeTexto} onChange={(e) => setImporteTexto(e.target.value)} /></label>
             {sucursales.length > 0 && (
               <label>Sucursal (opcional)
@@ -174,7 +180,7 @@ export function FormularioDocumento({ ficha, onListo, onCancelar }: {
       ) : ok && (
         <div className="cc-revisar">
           <p><strong>{TIPOS_CC[tipo] ?? tipo}{ok.numero ? ` ${ok.numero}` : ""}</strong>{lado ? ` (${lado === "emitida" ? "emitida por nosotros" : "recibida"})` : ""} · {fechaCorta(fecha)}</p>
-          <p>Total <strong>{dinero(importe)}</strong>{ok.sucursal ? ` · ${ok.sucursal}` : ""}{ok.categoria ? ` · ${CATEGORIAS[ok.categoria]}` : ""}</p>
+          <p>Total <strong>{dinero(importe)}</strong>{ok.vencimiento ? ` · vence el ${fechaCorta(ok.vencimiento)}` : ""}{ok.sucursal ? ` · ${ok.sucursal}` : ""}{ok.categoria ? ` · ${CATEGORIAS[ok.categoria]}` : ""}</p>
           {ok.desglose && (
             <ul>{CAMPOS_DESGLOSE.filter(([k]) => ok.desglose?.[k]).map(([k, n]) => <li key={k}>{n}: {dinero(ok.desglose![k])}</li>)}</ul>
           )}

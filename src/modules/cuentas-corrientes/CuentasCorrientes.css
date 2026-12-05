@@ -105,3 +105,10 @@
 
 /* Link de firma a distancia */
 .cc-link-firma { width: 100%; padding: 8px 10px; border: 1px solid var(--optima-border); border-radius: 10px; font: inherit; font-size: 13px; background: #f8fafc; }
+
+/* Vencimientos */
+.cc-vencida, .cc-pendientes li.cc-vencida span { color: #b91c1c; }
+.cc-antiguedad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.cc-antiguedad > div { display: flex; flex-direction: column; padding: 8px 10px; border: 1px solid var(--optima-border); border-radius: 10px; }
+.cc-antiguedad small { color: var(--optima-muted); font-size: 12px; }
+@media (max-width: 640px) { .cc-antiguedad { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
